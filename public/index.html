@@ -860,6 +860,10 @@
         <h3 style="margin:0 0 8px; font-size:16px;">💾 ব্যাকআপ</h3>
         <p class="muted" style="margin:0 0 10px;">সব হিসাব একটি ফাইলে নামান (ছবি, পিন ও সেশন বাদে)। নিয়মিত ব্যাকআপ রাখুন।</p>
         <button class="btn btn-primary" id="backupBtn">⬇️ সব ডেটা ডাউনলোড (JSON)</button>
+        <h4 style="margin:16px 0 6px;">☁️ স্বয়ংক্রিয় ব্যাকআপ (প্রতিদিন রাত ২:৩০)</h4>
+        <p class="muted" style="margin:0 0 8px;">শেষ ৬০ দিনের ব্যাকআপ ক্লাউডে জমা থাকে। যেকোনোটি নামাতে পারবেন।</p>
+        <button class="btn btn-outline" id="backupRunBtn">☁️ এখনই ব্যাকআপ নিন</button>
+        <div id="backupList" style="margin-top:8px;"></div>
       </div>
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -917,6 +921,22 @@
       <div style="display:flex; gap:8px;">
         <button class="btn btn-green" style="flex:1; justify-content:center;" id="anmSaveBtn">সংরক্ষণ করুন</button>
         <button class="btn btn-outline" id="anmCancelBtn">বাতিল</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- সম্পাদনা (মালিক) -->
+  <div id="editModal" class="modal-back hidden">
+    <div class="modal">
+      <h3 style="margin:0 0 10px;" id="editTitle"></h3>
+      <div class="form-group"><label for="edA" id="edALbl"></label><input type="text" id="edA" maxlength="80" /></div>
+      <div class="form-group"><label for="edB" id="edBLbl"></label><input type="number" id="edB" inputmode="decimal" min="0" step="0.01" /></div>
+      <div class="form-group"><label for="edDate" id="edDateLbl">তারিখ</label><input type="date" id="edDate" /></div>
+      <div class="form-group"><label for="edNote">নোট / উদ্দেশ্য</label><input type="text" id="edNote" maxlength="300" /></div>
+      <div class="err-text" id="edErr"></div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-green" style="flex:1; justify-content:center;" id="edSaveBtn">সংরক্ষণ করুন</button>
+        <button class="btn btn-outline" id="edCancelBtn">বাতিল</button>
       </div>
     </div>
   </div>

@@ -13,3 +13,11 @@ database_id = "10457db1-c70b-478f-9cb4-1a816918bcdb"
 
 [observability]
 enabled = true
+
+# প্রতিদিন রাত ২:৩০ (ঢাকা) স্বয়ংক্রিয় ব্যাকআপ
+[triggers]
+crons = ["30 20 * * *"]
+
+[[r2_buckets]]
+binding = "BACKUPS"
+bucket_name = "sk-agro-backups"

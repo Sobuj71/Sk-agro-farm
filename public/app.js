@@ -174,6 +174,7 @@ function switchTab(name) {
   $('tab-' + name).classList.remove('hidden');
   if (name === 'workers') loadWorkers();
   if (name === 'partners') loadPartners();
+  if (name === 'audit') loadCloudBackups();
 }
 
 function openSidebar() {
@@ -671,7 +672,8 @@ function renderInvestments() {
   $('investmentList').innerHTML = appData.investments.map((i) => `
     <div class="list-item">
       <div><b>${esc(i.investor_name)}</b> (${esc(i.purpose)})<br><small class="muted">${esc(i.date)}</small></div>
-      <b style="color:${i.entry_type === 'invest' ? 'var(--green)' : 'var(--red)'}">${i.entry_type === 'invest' ? '+' : '−'}${fmt(i.amount)} ৳</b>
+      <div style="text-align:right;"><b style="color:${i.entry_type === 'invest' ? 'var(--green)' : 'var(--red)'}">${i.entry_type === 'invest' ? '+' : '−'}${fmt(i.amount)} ৳</b>
+      ${i.purpose === 'লাভের ভাগ বিতরণ' || i.purpose === 'লাভ বিতরণ বাতিল (ফেরত)' ? '' : `<br><button class="btn btn-sm btn-amber" data-act="inv-edit" data-id="${esc(i.id)}">✏️</button> <button class="btn btn-sm btn-outline" data-act="inv-del" data-id="${esc(i.id)}">🗑️</button>`}</div>
     </div>`).join('') || '<p class="muted">কোনো এন্ট্রি নেই</p>';
 }
 
@@ -890,7 +892,8 @@ function remRow(r, withBtn) {
   const overdue = r.status === 'open' && r.due_date < todayStr();
   const right = r.status === 'done' ? '<span class="badge badge-green">✔️ সম্পন্ন</span>'
     : withBtn ? `<button class="btn btn-sm btn-green" data-act="rem-done" data-id="${esc(r.id)}">✔️ করা হয়েছে</button>` : '';
-  return `<div class="list-item"><div><b>${esc(r.title)}</b><br><small class="${overdue ? '' : 'muted'}" style="${overdue ? 'color:var(--red)' : ''}">${esc(r.due_date)} | ${esc(r.unit === 'all' ? 'সব সেকশন' : unitName(r.unit))}${overdue ? ' | ⚠️ মেয়াদ পেরিয়েছে' : ''}</small></div><div>${right}</div></div>`;
+  const del = currentUser.role !== 'staff' ? ` <button class="btn btn-sm btn-outline" data-act="rem-del" data-id="${esc(r.id)}">🗑️</button>` : '';
+  return `<div class="list-item"><div><b>${esc(r.title)}</b><br><small class="${overdue ? '' : 'muted'}" style="${overdue ? 'color:var(--red)' : ''}">${esc(r.due_date)} | ${esc(r.unit === 'all' ? 'সব সেকশন' : unitName(r.unit))}${overdue ? ' | ⚠️ মেয়াদ পেরিয়েছে' : ''}</small></div><div>${right}${del}</div></div>`;
 }
 function renderDaily() {
   const today = todayStr();
@@ -1010,7 +1013,7 @@ async function createBatch() {
 }
 function renderBatches() {
   $('batchCreateCard').classList.toggle('hidden', currentUser.role === 'staff');
-  $('batchList').innerHTML = (appData.batches || []).map((b) => `<div class="list-item"><div><b>${esc(b.name)}</b> (${esc(unitName(b.unit))})<br><small class="muted">শুরু ${esc(b.start_date)}${b.end_date ? ' | শেষ ' + esc(b.end_date) : ''} | শুরুর সংখ্যা ${fmt(b.initial_qty)}${b.note ? ' | ' + esc(b.note) : ''}</small></div><div class="actions"><span class="badge ${b.status === 'open' ? 'badge-blue' : 'badge-amber'}">${b.status === 'open' ? 'চলমান' : 'শেষ'}</span>${currentUser.role !== 'staff' ? `<button class="btn btn-sm btn-primary" data-act="batch-analysis" data-id="${esc(b.id)}">📊 বিশ্লেষণ</button>` : ''}<button class="btn btn-sm btn-outline" data-act="batch-report" data-id="${esc(b.id)}" data-unit="${esc(b.unit)}">📈 রিপোর্ট</button>${currentUser.role !== 'staff' ? `<button class="btn btn-sm btn-outline" data-act="batch-print" data-id="${esc(b.id)}">🖨️ প্রিন্ট/PDF</button>` : ''}${currentUser.role === 'admin' && b.status === 'open' ? `<button class="btn btn-sm btn-amber" data-act="batch-close" data-id="${esc(b.id)}">🔒 শেষ করুন</button>` : ''}</div></div>`).join('') || '<p class="muted">কোনো ব্যাচ নেই</p>';
+  $('batchList').innerHTML = (appData.batches || []).map((b) => `<div class="list-item"><div><b>${esc(b.name)}</b> (${esc(unitName(b.unit))})<br><small class="muted">শুরু ${esc(b.start_date)}${b.end_date ? ' | শেষ ' + esc(b.end_date) : ''} | শুরুর সংখ্যা ${fmt(b.initial_qty)}${b.note ? ' | ' + esc(b.note) : ''}</small></div><div class="actions"><span class="badge ${b.status === 'open' ? 'badge-blue' : 'badge-amber'}">${b.status === 'open' ? 'চলমান' : 'শেষ'}</span>${currentUser.role !== 'staff' ? `<button class="btn btn-sm btn-primary" data-act="batch-analysis" data-id="${esc(b.id)}">📊 বিশ্লেষণ</button>` : ''}<button class="btn btn-sm btn-outline" data-act="batch-report" data-id="${esc(b.id)}" data-unit="${esc(b.unit)}">📈 রিপোর্ট</button>${currentUser.role !== 'staff' ? `<button class="btn btn-sm btn-outline" data-act="batch-print" data-id="${esc(b.id)}">🖨️ প্রিন্ট/PDF</button>` : ''}${currentUser.role === 'admin' ? `<button class="btn btn-sm btn-outline" data-act="batch-edit" data-id="${esc(b.id)}">✏️ এডিট</button>` : ''}${currentUser.role === 'admin' && b.status === 'open' ? `<button class="btn btn-sm btn-amber" data-act="batch-close" data-id="${esc(b.id)}">🔒 শেষ করুন</button>` : ''}</div></div>`).join('') || '<p class="muted">কোনো ব্যাচ নেই</p>';
 }
 
 // ====== v3: রিপোর্ট ======
@@ -1558,6 +1561,55 @@ async function showAnimalDetail(id) {
   });
 }
 
+// ====== v7: মালিকের এডিট, ক্লাউড ব্যাকআপ ======
+let editMode = null, editId = null;
+function openEdit(mode, id) {
+  editMode = mode; editId = Number(id);
+  $('edErr').textContent = '';
+  if (mode === 'inv') {
+    const i = (appData.investments || []).find((x) => x.id === editId); if (!i) return;
+    $('editTitle').textContent = '✏️ মূলধন এন্ট্রি এডিট';
+    $('edALbl').textContent = 'নাম'; $('edA').value = i.investor_name; $('edA').type = 'text';
+    $('edBLbl').textContent = 'টাকা (৳)'; $('edB').value = i.amount; $('edDate').value = i.date; $('edNote').value = i.purpose || '';
+  } else {
+    const b = (appData.batches || []).find((x) => x.id === editId); if (!b) return;
+    $('editTitle').textContent = '✏️ ব্যাচ এডিট';
+    $('edALbl').textContent = 'ব্যাচের নাম'; $('edA').value = b.name;
+    $('edBLbl').textContent = 'শুরুর সংখ্যা (টি)'; $('edB').value = b.initial_qty; $('edDate').value = b.start_date; $('edNote').value = b.note || '';
+  }
+  $('editModal').classList.remove('hidden');
+}
+async function saveEdit() {
+  const path = editMode === 'inv' ? '/api/investments/update' : '/api/batches/update';
+  const body = editMode === 'inv'
+    ? { id: editId, investor_name: $('edA').value, amount: parseFloat($('edB').value), date: $('edDate').value, purpose: $('edNote').value }
+    : { id: editId, name: $('edA').value, initial_qty: parseInt($('edB').value, 10) || 0, start_date: $('edDate').value, note: $('edNote').value };
+  await guarded($('edSaveBtn'), async () => {
+    try { await api(path, { method: 'POST', body }); } catch (e) { $('edErr').textContent = e.message; throw e; }
+    $('editModal').classList.add('hidden');
+    toast('সংরক্ষিত হয়েছে');
+    await loadData();
+  });
+}
+async function loadCloudBackups() {
+  try {
+    const r = await api('/api/backups');
+    $('backupList').innerHTML = !r.enabled ? '<p class="muted">ক্লাউড ব্যাকআপ চালু নেই</p>'
+      : r.items.slice(0, 10).map((x) => `<div class="list-item"><div><b>${esc(x.key.replace('backup-', '').replace('.json', ''))}</b> <small class="muted">${fmt(Math.round(x.size / 1024))} KB</small></div><button class="btn btn-sm btn-outline" data-act="bk-get" data-key="${esc(x.key)}">⬇️</button></div>`).join('') || '<p class="muted">এখনো কোনো ব্যাকআপ হয়নি (রাত ২:৩০-এ প্রথমটি হবে, বা "এখনই ব্যাকআপ নিন" চাপুন)</p>';
+  } catch (e) { $('backupList').innerHTML = ''; }
+}
+async function runCloudBackup() {
+  await guarded($('backupRunBtn'), async () => { await api('/api/backups/run', { method: 'POST', body: {} }); toast('ক্লাউডে ব্যাকআপ হয়েছে'); await loadCloudBackups(); });
+}
+async function downloadCloudBackup(key) {
+  await guarded(null, async () => {
+    const data = await api('/api/backups/get?key=' + encodeURIComponent(key));
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = key;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  });
+}
+
 // ====== CSV ======
 async function exportCSV() {
   await guarded($('exportBtn'), async () => {
@@ -1658,6 +1710,9 @@ function bind() {
   $('createUnitBtn').addEventListener('click', createUnit);
   $('loadAuditBtn').addEventListener('click', loadAudit);
   $('backupBtn').addEventListener('click', downloadBackup);
+  $('backupRunBtn').addEventListener('click', runCloudBackup);
+  $('edSaveBtn').addEventListener('click', saveEdit);
+  $('edCancelBtn').addEventListener('click', () => $('editModal').classList.add('hidden'));
   $('corrCancelBtn').addEventListener('click', cancelCorrection);
   window.addEventListener('online', () => { offlineMode = false; flushQueue(); loadData(); });
   window.addEventListener('offline', () => { offlineMode = true; updateNetBanner(); });
@@ -1678,6 +1733,11 @@ function bind() {
     else if (act === 'goto-security') switchTab('audit');
     else if (act === 'batch-analysis') showBatchAnalysis(id);
     else if (act === 'batch-print') printBatchReport(id);
+    else if (act === 'inv-edit') openEdit('inv', id);
+    else if (act === 'batch-edit') openEdit('batch', id);
+    else if (act === 'inv-del') { if (confirm('এই মূলধন এন্ট্রি মুছে ফেলবেন? (অডিটে থাকবে)')) guarded(null, async () => { await api('/api/investments/delete', { method: 'POST', body: { id: Number(id) } }); await loadData(); }); }
+    else if (act === 'rem-del') { if (confirm('রিমাইন্ডার মুছবেন?')) guarded(null, async () => { await api('/api/reminders/delete', { method: 'POST', body: { id: Number(id) } }); await loadData(); }); }
+    else if (act === 'bk-get') downloadCloudBackup(el.dataset.key);
     else if (act === 'an-weight' || act === 'an-sell' || act === 'an-dead') openAnimalModal(act, id);
     else if (act === 'an-kid') { $('anSource').value = 'born'; const m = (appData.animals || []).find((x) => String(x.id) === String(id)); if (m) $('anUnit').value = m.unit; renderAnimalForm(); $('anMother').value = id; $('anTags').focus(); $('anTags').scrollIntoView({ behavior: 'smooth' }); }
     else if (act === 'an-detail') showAnimalDetail(id);

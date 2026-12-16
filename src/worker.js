@@ -995,6 +995,9 @@ async function auditList(env, ctx) {
 
 async function backup(env, ctx) {
   requireRole(ctx, "admin");
+  return buildBackup(env);
+}
+async function buildBackup(env) {
   const q = async (sql) => (await env.DB.prepare(sql).all()).results;
   const data = {
     exported_at: new Date().toISOString(),
@@ -1727,6 +1730,103 @@ async function animalDetail(env, ctx, url) {
   return { animal: out, weights: ws, gain_g_per_day: gain, kids: kids.results };
 }
 
+
+// ---------- v7: স্বয়ংক্রিয় ব্যাকআপ (R2), মালিকের এডিট/মুছা ----------
+const BACKUP_KEEP = 60;
+async function saveBackupToR2(env) {
+  if (!env.BACKUPS) throw new HttpError(503, "ব্যাকআপ স্টোরেজ (R2) যুক্ত নেই");
+  const data = await buildBackup(env);
+  const day = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+  const key = `backup-${day}.json`;
+  await env.BACKUPS.put(key, JSON.stringify(data), { httpMetadata: { contentType: "application/json" } });
+  const list = await env.BACKUPS.list({ prefix: "backup-" });
+  const keys = list.objects.map((o) => o.key).sort();
+  const old = keys.slice(0, Math.max(0, keys.length - BACKUP_KEEP));
+  if (old.length) await env.BACKUPS.delete(old);
+  return key;
+}
+async function backupsList(env, ctx) {
+  requireRole(ctx, "admin");
+  if (!env.BACKUPS) return { enabled: false, items: [] };
+  const list = await env.BACKUPS.list({ prefix: "backup-" });
+  const items = list.objects.map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded })).sort((a, b) => (a.key < b.key ? 1 : -1)).slice(0, 30);
+  return { enabled: true, items };
+}
+async function backupsRun(env, ctx) {
+  requireRole(ctx, "admin");
+  const key = await saveBackupToR2(env);
+  await env.DB.batch([auditStmt(env, ctx.user.id, "BACKUP", "backup", 0, key)]);
+  return { success: true, key };
+}
+async function backupsGet(env, ctx, url) {
+  requireRole(ctx, "admin");
+  if (!env.BACKUPS) throw new HttpError(503, "ব্যাকআপ স্টোরেজ যুক্ত নেই");
+  const key = String(url.searchParams.get("key") ?? "");
+  if (!/^backup-\d{4}-\d{2}-\d{2}\.json$/.test(key)) throw bad("ফাইলের নাম সঠিক নয়");
+  const obj = await env.BACKUPS.get(key);
+  if (!obj) throw new HttpError(404, "ব্যাকআপ পাওয়া যায়নি");
+  return JSON.parse(await obj.text());
+}
+
+async function updateInvestment(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const row = await env.DB.prepare("SELECT id, purpose FROM investments WHERE id = ?").bind(id).first();
+  if (!row) throw new HttpError(404, "পাওয়া যায়নি");
+  if (row.purpose === "লাভের ভাগ বিতরণ" || row.purpose === "লাভ বিতরণ বাতিল (ফেরত)") throw new HttpError(409, "এটি লাভ বিতরণ থেকে তৈরি — 'অংশীদার' ট্যাব থেকে বাতিল করুন");
+  if (!isDate(b.date) || b.date > maxDate()) throw bad("তারিখ সঠিক নয়");
+  const amount = round2(numIn(b.amount, "টাকার পরিমাণ", { min: 0.01 }));
+  const name = text(b.investor_name, 80, "নাম", true);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE investments SET date = ?, investor_name = ?, amount = ?, purpose = ?, note = ? WHERE id = ?").bind(b.date, name, amount, text(b.purpose, 200, "উদ্দেশ্য"), text(b.note, 300, "নোট"), id),
+    auditStmt(env, ctx.user.id, "UPDATE", "investments", id, `${name}: ${amount} BDT`),
+  ]);
+  return { success: true };
+}
+async function deleteInvestment(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const row = await env.DB.prepare("SELECT id, purpose, investor_name, amount, entry_type FROM investments WHERE id = ?").bind(id).first();
+  if (!row) throw new HttpError(404, "পাওয়া যায়নি");
+  if (row.purpose === "লাভের ভাগ বিতরণ" || row.purpose === "লাভ বিতরণ বাতিল (ফেরত)") throw new HttpError(409, "এটি লাভ বিতরণ থেকে তৈরি — 'অংশীদার' ট্যাব থেকে বাতিল করুন");
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM investments WHERE id = ?").bind(id),
+    auditStmt(env, ctx.user.id, "DELETE", "investments", id, `${row.entry_type} ${row.investor_name}: ${row.amount} BDT`),
+  ]);
+  return { success: true };
+}
+async function deleteReminder(env, ctx, request) {
+  requireRole(ctx, "admin", "manager");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const r = await env.DB.prepare("SELECT id, unit, title FROM reminders WHERE id = ?").bind(id).first();
+  if (!r) throw new HttpError(404, "পাওয়া যায়নি");
+  if (r.unit !== "all") assertUnitAccess(ctx.user, r.unit);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM reminders WHERE id = ?").bind(id),
+    auditStmt(env, ctx.user.id, "DELETE", "reminders", id, r.title),
+  ]);
+  return { success: true };
+}
+async function updateBatch(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.id, "ব্যাচ");
+  const row = await env.DB.prepare("SELECT id, name FROM batches WHERE id = ?").bind(id).first();
+  if (!row) throw new HttpError(404, "ব্যাচ পাওয়া যায়নি");
+  const name = text(b.name, 80, "ব্যাচের নাম", true);
+  if (!isDate(b.start_date)) throw bad("শুরুর তারিখ সঠিক নয়");
+  const qty = Number(b.initial_qty);
+  if (!Number.isInteger(qty) || qty < 0 || qty > 10000000) throw bad("শুরুর সংখ্যা সঠিক নয়");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE batches SET name = ?, start_date = ?, initial_qty = ?, note = ? WHERE id = ?").bind(name, b.start_date, qty, text(b.note, 300, "নোট"), id),
+    auditStmt(env, ctx.user.id, "UPDATE", "batches", id, `${row.name} → ${name}`),
+  ]);
+  return { success: true };
+}
+
 // ---------- রাউটার ----------
 async function handleApi(env, request, url) {
   const route = `${request.method} ${url.pathname}`;
@@ -1773,6 +1873,13 @@ async function handleApi(env, request, url) {
     case "POST /api/animals/update": return updateAnimal(env, ctx, request);
     case "POST /api/animals/void": return voidAnimal(env, ctx, request);
     case "GET /api/animal": return animalDetail(env, ctx, url);
+    case "GET /api/backups": return backupsList(env, ctx);
+    case "POST /api/backups/run": return backupsRun(env, ctx);
+    case "GET /api/backups/get": return backupsGet(env, ctx, url);
+    case "POST /api/investments/update": return updateInvestment(env, ctx, request);
+    case "POST /api/investments/delete": return deleteInvestment(env, ctx, request);
+    case "POST /api/reminders/delete": return deleteReminder(env, ctx, request);
+    case "POST /api/batches/update": return updateBatch(env, ctx, request);
     case "POST /api/cash-closing": return cashClosing(env, ctx, request);
     case "POST /api/transactions": return createTransaction(env, ctx, request);
     case "POST /api/transactions/status": return txStatus(env, ctx, request);
@@ -1806,6 +1913,9 @@ async function handleApi(env, request, url) {
 }
 
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(saveBackupToR2(env).catch((e) => console.error("backup failed:", e && e.stack ? e.stack : e)));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) {
