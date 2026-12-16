@@ -1,0 +1,15 @@
+name = "farm-gher-hisab"
+main = "src/worker.js"
+compatibility_date = "2024-11-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "farm-gher-hisab-db"
+database_id = "10457db1-c70b-478f-9cb4-1a816918bcdb"
+
+[observability]
+enabled = true

@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <title>খামার ও ঘের হিসাব প্রো</title>
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --primary: #0f766e; --primary-dark: #115e59; --bg: #f1f5f9; --card: #ffffff;
+      --text: #0f172a; --muted: #64748b; --border: #e2e8f0;
+      --green: #16a34a; --red: #dc2626; --amber: #d97706; --blue: #2563eb;
+    }
+    * { box-sizing: border-box; font-family: 'Hind Siliguri', sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 70px; }
+    .container { max-width: 960px; margin: 0 auto; padding: 12px; }
+    .header { background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff; padding: 14px 16px; border-radius: 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; box-shadow: 0 4px 12px rgba(15,118,110,0.2); }
+    .header h1 { margin: 0; font-size: 18px; }
+    .header small { opacity: 0.9; font-size: 12px; }
+    .btn { border: none; border-radius: 8px; padding: 9px 14px; font-weight: 600; cursor: pointer; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-green { background: var(--green); color: #fff; }
+    .btn-red { background: var(--red); color: #fff; }
+    .btn-amber { background: var(--amber); color: #fff; }
+    .btn-outline { background: #fff; color: var(--text); border: 1px solid var(--border); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+    .btn-block { width: 100%; justify-content: center; }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 14px; padding-bottom: 4px; }
+    .tab { background: #fff; border: 1px solid var(--border); padding: 8px 14px; border-radius: 20px; font-weight: 600; font-size: 13px; white-space: nowrap; cursor: pointer; }
+    .tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .card { background: var(--card); border-radius: 12px; padding: 14px; border: 1px solid var(--border); box-shadow: 0 1px 3px rgba(0,0,0,0.04); margin-bottom: 12px; }
+    .card.flat { margin: 0; }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-val { font-size: 20px; font-weight: 700; margin-top: 2px; }
+    .form-group { margin-bottom: 10px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; color: #334155; }
+    input, select, textarea { width: 100%; padding: 9px 11px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 16px; background: #fff; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    @media (max-width: 520px) { .row-3 { grid-template-columns: 1fr 1fr; } }
+    .badge { padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+    .badge-green { background: #dcfce7; color: #166534; }
+    .badge-amber { background: #fef3c7; color: #92400e; }
+    .badge-blue { background: #dbeafe; color: #1e40af; }
+    .badge-red { background: #fee2e2; color: #991b1b; }
+    .list-item { border-bottom: 1px solid var(--border); padding: 10px 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .list-item:last-child { border-bottom: none; }
+    .actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+    .hidden { display: none !important; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .login-box { max-width: 380px; margin: 60px auto; background: #fff; padding: 24px; border-radius: 16px; border: 1px solid var(--border); box-shadow: 0 10px 25px rgba(0,0,0,0.06); }
+    .pill-group { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    .pill { padding: 6px 12px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .pill.active { background: #0f766e; color: #fff; border-color: #0f766e; }
+    .calc-preview { background: #f0fdf4; border: 1px solid #bbf7d0; padding: 10px; border-radius: 8px; margin-bottom: 10px; font-size: 13px; color: #166534; }
+    .modal-back { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 14px; }
+    .modal { background: #fff; border-radius: 14px; padding: 18px; max-width: 440px; width: 100%; max-height: 90vh; overflow: auto; }
+    .modal img { max-width: 100%; border-radius: 8px; }
+
+    /* ===== সাইডবার ===== */
+    .app-shell { display: block; }
+    .sidebar { position: fixed; top: 0; left: 0; bottom: 0; width: 264px; background: #fff; border-right: 1px solid var(--border); z-index: 45; display: flex; flex-direction: column; transform: translateX(-100%); transition: transform .22s ease; overflow-y: auto; }
+    .sidebar.open { transform: none; box-shadow: 0 0 30px rgba(0,0,0,.25); }
+    .side-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,.45); z-index: 44; }
+    .side-brand { background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff; padding: 16px 14px; }
+    .side-brand b { font-size: 16px; display: block; }
+    .side-brand small { opacity: .9; font-size: 12px; }
+    .side-group { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: .3px; padding: 14px 16px 4px; }
+    .nav-item { display: flex; align-items: center; gap: 10px; width: 100%; border: none; background: transparent; padding: 11px 16px; font-size: 15px; font-weight: 600; color: #334155; cursor: pointer; text-align: left; border-left: 4px solid transparent; }
+    .nav-item:hover { background: #f1f5f9; }
+    .nav-item.active { background: #ccfbf1; color: var(--primary-dark); border-left-color: var(--primary); }
+    .nav-item .nav-ico { width: 22px; text-align: center; }
+    .nav-item .nav-count { margin-left: auto; background: var(--amber); color: #fff; border-radius: 10px; font-size: 11px; padding: 1px 7px; }
+    .side-foot { margin-top: auto; padding: 10px 12px 14px; border-top: 1px solid var(--border); display: grid; gap: 6px; }
+    .menu-btn { background: rgba(255,255,255,.18); color: #fff; border: none; border-radius: 8px; font-size: 20px; padding: 4px 10px; cursor: pointer; }
+    .main { max-width: 960px; margin: 0 auto; padding: 12px; }
+    .view-label { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
+    @media (min-width: 900px) {
+      .sidebar { transform: none; box-shadow: none; }
+      .side-backdrop { display: none !important; }
+      .menu-btn { display: none; }
+      .main { margin-left: 264px; max-width: none; padding: 16px 24px; }
+      #tab-dashboard, #tab-entry, #tab-mortality, #tab-wallet, #tab-invest, #tab-staff { max-width: 960px; }
+    }
+    .net-banner { background: #fee2e2; color: #991b1b; font-size: 13px; padding: 8px 12px; border-radius: 10px; margin-bottom: 10px; }
+    .net-banner.ok { background: #fef3c7; color: #92400e; }
+    table.rep { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
+    table.rep th, table.rep td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: right; }
+    table.rep th:first-child, table.rep td:first-child { text-align: left; }
+    table.rep th { background: #f8fafc; font-weight: 700; }
+    .seg { display: flex; gap: 6px; margin-bottom: 10px; }
+    .seg .pill { flex: 1; text-align: center; padding: 9px; font-size: 14px; }
+    details.party { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; padding: 8px 10px; background: #fff; }
+    details.party summary { cursor: pointer; font-weight: 700; display: flex; justify-content: space-between; gap: 8px; }
+    .corr-box { background: #fef3c7; border: 1px solid #fcd34d; border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+    @media print {
+      .sidebar, .side-backdrop, .header, .view-label, .net-banner, .no-print, .toast { display: none !important; }
+      .main { margin: 0 !important; max-width: none; padding: 0; }
+      body { background: #fff; padding: 0; }
+      .card { box-shadow: none; border: none; }
+    }
+    .toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 60; max-width: 90%; text-align: center; }
+    .toast.err { background: #b91c1c; }
+    .err-text { color: var(--red); font-size: 13px; min-height: 18px; margin: 6px 0; }
+  </style>
+</head>
+<body>
+
+  <!-- লগইন -->
+  <div id="loginScreen" class="login-box hidden">
+    <h2 style="margin:0 0 6px; color:#0f766e; text-align:center;">🌾 খামার ও ঘের হিসাব</h2>
+    <p style="margin:0 0 18px; color:#64748b; font-size:13px; text-align:center;">হাঁস, মুরগি, ছাগল ও মাছের ঘের ম্যানেজমেন্ট</p>
+    <div class="form-group">
+      <label for="loginPhone">মোবাইল নম্বর</label>
+      <input type="tel" id="loginPhone" inputmode="numeric" autocomplete="username" placeholder="01XXXXXXXXX" />
+    </div>
+    <div class="form-group">
+      <label for="loginPin">লগইন পিন (PIN)</label>
+      <input type="password" id="loginPin" inputmode="numeric" autocomplete="current-password" placeholder="****" />
+    </div>
+    <div class="err-text" id="loginErr"></div>
+    <button class="btn btn-primary btn-block" id="loginBtn">লগইন করুন</button>
+  </div>
+
+  <!-- মূল অ্যাপ -->
+  <div id="appScreen" class="app-shell hidden">
+    <aside class="sidebar" id="sidebar" aria-label="মূল মেনু">
+      <div class="side-brand">
+        <b>🌾 খামার ও ঘের হিসাব</b>
+        <small id="sideUser">—</small>
+      </div>
+
+      <div class="side-group">প্রতিদিনের কাজ</div>
+      <div id="tabBar">
+        <button class="nav-item active" data-tab="dashboard"><span class="nav-ico">📊</span>ড্যাশবোর্ড<span class="nav-count hidden" id="navPending">0</span></button>
+        <button class="nav-item" data-tab="entry"><span class="nav-ico">➕</span>নতুন হিসাব (আয়/খরচ)</button>
+        <button class="nav-item" data-tab="mortality"><span class="nav-ico">🩺</span>মৃত্যু / স্টক</button>
+        <button class="nav-item" data-tab="daily"><span class="nav-ico">📝</span>দৈনিক লগ ও রিমাইন্ডার</button>
+        <button class="nav-item" data-tab="dues"><span class="nav-ico">📒</span>বাকি খাতা</button>
+        <button class="nav-item" data-tab="wallet"><span class="nav-ico">💰</span>ক্যাশ ওয়ালেট</button>
+        <div class="side-group">বিশ্লেষণ</div>
+        <button class="nav-item" data-tab="reports"><span class="nav-ico">📈</span>রিপোর্ট</button>
+        <button class="nav-item" data-tab="batches"><span class="nav-ico">🗂️</span>ব্যাচ / মৌসুম</button>
+        <div class="side-group admin-only">মালিকের জন্য</div>
+        <button class="nav-item admin-only" data-tab="invest"><span class="nav-ico">🏦</span>ইনভেস্টমেন্ট</button>
+        <button class="nav-item admin-only" data-tab="staff"><span class="nav-ico">👥</span>কর্মী ও সেকশন</button>
+        <button class="nav-item admin-only" data-tab="audit"><span class="nav-ico">🛡️</span>অডিট ও ব্যাকআপ</button>
+      </div>
+
+      <div class="side-group">সেকশন অনুযায়ী দেখুন</div>
+      <div id="unitFilterBar"></div>
+
+      <div class="side-foot">
+        <button class="btn btn-sm btn-outline" id="changePinBtn">🔑 পিন পরিবর্তন</button>
+        <button class="btn btn-sm btn-red" id="logoutBtn">লগআউট</button>
+      </div>
+    </aside>
+    <div class="side-backdrop hidden" id="sideBackdrop"></div>
+
+    <div class="main">
+    <div class="header">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <button class="menu-btn" id="menuBtn" aria-label="মেনু খুলুন">☰</button>
+        <div>
+          <h1>🌾 খামার ও ঘের হিসাব প্রো</h1>
+          <small id="userBadge">লোড হচ্ছে...</small>
+        </div>
+      </div>
+      <button class="btn btn-sm btn-outline" id="refreshBtn">🔄 রিফ্রেশ</button>
+    </div>
+    <p class="view-label" id="viewLabel"></p>
+    <div class="net-banner hidden" id="netBanner"></div>
+
+    <!-- ড্যাশবোর্ড -->
+    <div id="tab-dashboard">
+            <div class="grid-4" id="kpiGrid"></div>
+
+      <div class="card">
+        <h3 style="margin:0 0 10px; font-size:15px;">🐾 বর্তমান জীবিত স্টক ও মৃত্যু রিপোর্ট</h3>
+        <div class="grid-4" id="stockGrid" style="margin-bottom:0;"></div>
+      </div>
+
+      <div class="card hidden" id="remindBox">
+        <h3 style="margin:0 0 8px; font-size:15px;">⏰ আসন্ন কাজ ও রিমাইন্ডার</h3>
+        <div id="remindWidget"></div>
+      </div>
+
+      <div class="card" id="pendingBox">
+        <h3 style="margin:0 0 8px; font-size:15px; color:#d97706;">⏳ যাচাই ও অনুমোদনের অপেক্ষায়</h3>
+        <div id="pendingList"></div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3 style="margin:0; font-size:15px;">📒 সাম্প্রতিক লেনদেন লেজার</h3>
+          <button class="btn btn-sm btn-outline" id="exportBtn">📥 CSV ডাউনলোড</button>
+        </div>
+        <div id="ledgerList"></div>
+      </div>
+    </div>
+
+    <!-- নতুন হিসাব -->
+    <div id="tab-entry" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 12px; font-size:16px;" id="entryTitle">➕ নতুন আয়, খরচ বা অবকাঠামো এন্ট্রি</h3>
+        <div class="corr-box hidden" id="corrBox">
+          <b id="corrTitle">✏️ সংশোধন মোড</b>
+          <p class="muted" style="margin:4px 0 8px;">পুরনো এন্ট্রি বাতিল হয়ে ইতিহাসে থাকবে এবং এই নতুন এন্ট্রি তার জায়গা নেবে। কারণ লিখতে হবে। (ছবি আবার তুলুন)</p>
+          <input type="text" id="corrReason" maxlength="200" placeholder="সংশোধনের কারণ (আবশ্যক)" />
+          <button class="btn btn-sm btn-outline" style="margin-top:8px;" id="corrCancelBtn">সংশোধন বাতিল</button>
+        </div>
+        <div class="row-2">
+          <div class="form-group">
+            <label for="txDate">তারিখ</label>
+            <input type="date" id="txDate" />
+          </div>
+          <div class="form-group">
+            <label for="txUnit">সেকশন / খামার</label>
+            <select id="txUnit"></select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="txBatch">ব্যাচ / মৌসুম (ঐচ্ছিক)</label>
+          <select id="txBatch"></select>
+        </div>
+
+        <div class="row-2">
+          <div class="form-group">
+            <label for="txType">লেনদেনের ধরন</label>
+            <select id="txType"></select>
+          </div>
+          <div class="form-group">
+            <label for="txCategory">খাত (Category)</label>
+            <select id="txCategory"></select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>হিসাবের একক (Smart Unit Mode)</label>
+          <div class="pill-group" id="unitModePills">
+            <button type="button" class="pill active" data-mode="qty">🔢 শুধু সংখ্যা (টি)</button>
+            <button type="button" class="pill" data-mode="weight">⚖️ শুধু ওজন (Kg/মণ)</button>
+            <button type="button" class="pill" data-mode="dual">🔢+⚖️ সংখ্যা ও ওজন দুটোই</button>
+            <button type="button" class="pill" data-mode="lump">💵 থোক টাকা</button>
+          </div>
+        </div>
+
+        <div class="row-3">
+          <div class="form-group" id="qtyField">
+            <label for="txQty">সংখ্যা (Qty/টি)</label>
+            <input type="number" id="txQty" inputmode="decimal" min="0" placeholder="0" />
+          </div>
+          <div class="form-group hidden" id="weightField">
+            <label for="txWeight">ওজন (কেজি) <a href="#" id="maundLink" style="color:#0f766e;">[+মণ থেকে কেজি]</a></label>
+            <input type="number" step="0.01" id="txWeight" inputmode="decimal" min="0" placeholder="0.00" />
+          </div>
+          <div class="form-group" id="rateField">
+            <label for="txRate" id="rateLabel">দর (প্রতিটির)</label>
+            <input type="number" step="0.01" id="txRate" inputmode="decimal" min="0" placeholder="0" />
+          </div>
+        </div>
+
+        <div class="calc-preview" id="txCalcPreview">মোট হিসাব: ০ ৳</div>
+
+        <div class="row-2">
+          <div class="form-group">
+            <label for="txTotal">মোট বিল (টাকা)</label>
+            <input type="number" id="txTotal" inputmode="decimal" min="0" placeholder="0" />
+          </div>
+          <div class="form-group">
+            <label for="txPaid">নগদ জমা / পরিশোধ (টাকা)</label>
+            <input type="number" id="txPaid" inputmode="decimal" min="0" placeholder="0" />
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div class="form-group">
+            <label for="txDue">বাকি (Due টাকা)</label>
+            <input type="number" id="txDue" readonly style="background:#f8fafc; font-weight:700; color:#dc2626;" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="txParty">ক্রেতা / দোকানের নাম (বাকি থাকলে আবশ্যক)</label>
+            <input type="text" id="txParty" maxlength="100" placeholder="যেমন: করিম ফিড হাউস / আড়তদার" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="txNote">বিবরণ / নোট</label>
+          <input type="text" id="txNote" maxlength="300" placeholder="বিস্তারিত লিখুন..." />
+        </div>
+
+        <div class="form-group">
+          <label for="txPhoto">📷 ভাউচার / ওজন স্লিপ ছবি (ক্যামেরা থেকে)</label>
+          <input type="file" accept="image/*" capture="environment" id="txPhoto" />
+          <img id="txPhotoPreview" class="hidden" alt="ভাউচার" style="max-height:140px; margin-top:8px; border-radius:8px;" />
+        </div>
+
+        <button class="btn btn-primary btn-block" id="submitTxBtn">✅ হিসাব সংরক্ষণ করুন</button>
+      </div>
+    </div>
+
+    <!-- মৃত্যু / জন্ম -->
+    <div id="tab-mortality" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 12px; font-size:16px;">🩺 প্রাণী মৃত্যু বা নতুন জন্ম/স্টক আপডেট</h3>
+        <div class="row-2">
+          <div class="form-group">
+            <label for="mortDate">তারিখ</label>
+            <input type="date" id="mortDate" />
+          </div>
+          <div class="form-group">
+            <label for="mortUnit">সেকশন</label>
+            <select id="mortUnit"></select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="mortBatch">ব্যাচ / মৌসুম (ঐচ্ছিক)</label>
+          <select id="mortBatch"></select>
+        </div>
+        <div class="row-3">
+          <div class="form-group">
+            <label for="mortType">ধরন</label>
+            <select id="mortType">
+              <option value="death">💀 মৃত্যু (Death)</option>
+              <option value="birth">🐣 নতুন জন্ম (Birth)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="mortCount">সংখ্যা (টি)</label>
+            <input type="number" id="mortCount" inputmode="numeric" min="1" step="1" placeholder="0" />
+          </div>
+          <div class="form-group">
+            <label for="mortLoss">আনুমানিক ক্ষতি (৳)</label>
+            <input type="number" id="mortLoss" inputmode="decimal" min="0" placeholder="0" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="mortReason">কারণ / বিবরণ</label>
+          <input type="text" id="mortReason" maxlength="300" placeholder="যেমন: রোগাক্রান্ত হয়ে মৃত্যু বা খামারে বাচ্চা জন্ম" />
+        </div>
+        <div class="form-group">
+          <label for="mortPhoto">📷 প্রমাণ ছবি (ক্যামেরা থেকে)</label>
+          <input type="file" accept="image/*" capture="environment" id="mortPhoto" />
+          <img id="mortPhotoPreview" class="hidden" alt="প্রমাণ" style="max-height:140px; margin-top:8px; border-radius:8px;" />
+        </div>
+        <button class="btn btn-amber btn-block" id="submitMortBtn">স্টক লগ সাবমিট করুন</button>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:15px;">📋 মৃত্যু ও জন্ম ইতিহাস</h3>
+        <div id="mortalityList"></div>
+      </div>
+    </div>
+
+    <!-- দৈনিক লগ ও রিমাইন্ডার -->
+    <div id="tab-daily" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 12px; font-size:16px;">📝 দৈনিক লগ (ডিম, খাদ্য, গড় ওজন)</h3>
+        <div class="row-2">
+          <div class="form-group"><label for="dailyDate">তারিখ</label><input type="date" id="dailyDate" /></div>
+          <div class="form-group"><label for="dailyUnit">সেকশন</label><select id="dailyUnit"></select></div>
+        </div>
+        <div class="form-group"><label for="dailyBatch">ব্যাচ / মৌসুম (ঐচ্ছিক)</label><select id="dailyBatch"></select></div>
+        <div class="row-2">
+          <div class="form-group">
+            <label for="dailyType">কী লিখবেন?</label>
+            <select id="dailyType">
+              <option value="egg">🥚 ডিম উৎপাদন (টি)</option>
+              <option value="feed_used">🌾 খাদ্য ব্যবহার (কেজি)</option>
+              <option value="avg_weight">⚖️ গড় ওজন (গ্রাম)</option>
+              <option value="note">📌 শুধু নোট</option>
+            </select>
+          </div>
+          <div class="form-group"><label for="dailyValue">পরিমাণ</label><input type="number" id="dailyValue" inputmode="decimal" min="0" step="0.01" placeholder="0" /></div>
+        </div>
+        <div class="form-group"><label for="dailyNote">নোট</label><input type="text" id="dailyNote" maxlength="300" placeholder="ঐচ্ছিক" /></div>
+        <button class="btn btn-primary btn-block" id="submitDailyBtn">লগ সংরক্ষণ করুন</button>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:15px;">আজকের সারাংশ</h3>
+        <div id="dailyToday"></div>
+      </div>
+      <div class="card hidden" id="remCreateCard">
+        <h3 style="margin:0 0 10px; font-size:16px;">⏰ নতুন রিমাইন্ডার (টিকা / ওষুধ / কাজ)</h3>
+        <div class="form-group"><label for="remTitle">কাজের বিবরণ</label><input type="text" id="remTitle" maxlength="120" placeholder="যেমন: মুরগির রাণীক্ষেত টিকা" /></div>
+        <div class="row-2">
+          <div class="form-group"><label for="remUnit">সেকশন</label><select id="remUnit"></select></div>
+          <div class="form-group"><label for="remDue">কবে করতে হবে</label><input type="date" id="remDue" /></div>
+        </div>
+        <button class="btn btn-amber btn-block" id="createRemBtn">রিমাইন্ডার যোগ করুন</button>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:15px;">রিমাইন্ডার তালিকা</h3>
+        <div id="remList"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:15px;">সাম্প্রতিক দৈনিক লগ</h3>
+        <div id="dailyList"></div>
+      </div>
+    </div>
+
+    <!-- বাকি খাতা -->
+    <div id="tab-dues" class="hidden">
+      <div class="seg" id="duesModeBar">
+        <button class="pill active" data-mode="receivable">📥 পাওনা (ক্রেতার কাছে)</button>
+        <button class="pill" data-mode="payable">📤 দেনা (দোকানকে দিতে হবে)</button>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 4px; font-size:16px;" id="duesTitle">বাকি পাওনা</h3>
+        <p class="muted" style="margin:0 0 10px;">নাম চাপলে বিস্তারিত দেখা যাবে। টাকা পেলে/দিলে "আদায়/পরিশোধ" চাপুন।</p>
+        <div id="duesList"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:15px;">সাম্প্রতিক আদায়/পরিশোধ</h3>
+        <div id="payList"></div>
+      </div>
+    </div>
+
+    <!-- ক্যাশ ওয়ালেট -->
+    <div id="tab-wallet" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 10px; font-size:16px;">💰 কর্মীদের হাতে থাকা ক্যাশ ব্যালেন্স</h3>
+        <div id="walletBalances"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 10px; font-size:16px;">🤝 টাকা হস্তান্তর / বুঝিয়ে দেওয়া (Cash Handover)</h3>
+        <div class="row-2">
+          <div class="form-group">
+            <label for="transferTo">যাকে টাকা দিচ্ছেন (Receiver)</label>
+            <select id="transferTo"></select>
+          </div>
+          <div class="form-group">
+            <label for="transferAmount">টাকার পরিমাণ (৳)</label>
+            <input type="number" id="transferAmount" inputmode="decimal" min="0" placeholder="0" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="transferNote">নোট</label>
+          <input type="text" id="transferNote" maxlength="300" placeholder="যেমন: সাপ্তাহিক ফিড খরচের জন্য প্রদান / বিক্রির টাকা জমা" />
+        </div>
+        <button class="btn btn-green btn-block" id="submitTransferBtn">টাকা হস্তান্তর এন্ট্রি দিন</button>
+      </div>
+
+      <div class="card" id="closeCard">
+        <h3 style="margin:0 0 6px; font-size:16px;">🧮 দিন শেষে ক্যাশ মিলান</h3>
+        <p class="muted" style="margin:0 0 10px;">হাতে যত টাকা আছে গুনে লিখুন। অ্যাপের হিসাবের সাথে না মিললে কারণ লিখতে হবে।</p>
+        <div class="row-2">
+          <div class="form-group"><label>অ্যাপের হিসাবে আপনার ক্যাশ</label><input type="text" id="closeExpected" readonly style="background:#f8fafc; font-weight:700;" /></div>
+          <div class="form-group"><label for="closeCounted">গুনে পাওয়া নগদ (৳)</label><input type="number" id="closeCounted" inputmode="decimal" min="0" placeholder="0" /></div>
+        </div>
+        <div class="form-group"><label for="closeNote">নোট (গরমিল থাকলে আবশ্যক)</label><input type="text" id="closeNote" maxlength="300" /></div>
+        <button class="btn btn-primary btn-block" id="submitCloseBtn">ক্যাশ মিলানো জমা দিন</button>
+        <div id="closingList" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:15px;">📜 ক্যাশ হস্তান্তর তালিকা</h3>
+        <div id="transferList"></div>
+      </div>
+    </div>
+
+    <!-- রিপোর্ট -->
+    <div id="tab-reports" class="hidden">
+      <div class="card no-print">
+        <h3 style="margin:0 0 10px; font-size:16px;">📈 রিপোর্ট</h3>
+        <div class="pill-group" id="repQuick">
+          <button class="pill" data-range="month">এই মাস</button>
+          <button class="pill" data-range="lastmonth">গত মাস</button>
+          <button class="pill" data-range="year">এই বছর</button>
+        </div>
+        <div class="row-2">
+          <div class="form-group"><label for="repFrom">থেকে</label><input type="date" id="repFrom" /></div>
+          <div class="form-group"><label for="repTo">পর্যন্ত</label><input type="date" id="repTo" /></div>
+        </div>
+        <div class="row-2">
+          <div class="form-group"><label for="repUnit">সেকশন</label><select id="repUnit"></select></div>
+          <div class="form-group"><label for="repBatch">ব্যাচ</label><select id="repBatch"></select></div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-primary" style="flex:1; justify-content:center;" id="repRunBtn">রিপোর্ট দেখুন</button>
+          <button class="btn btn-outline" id="repPrintBtn">🖨️ প্রিন্ট / PDF</button>
+        </div>
+      </div>
+      <div class="card" id="repOut"><p class="muted">তারিখ বেছে "রিপোর্ট দেখুন" চাপুন।</p></div>
+    </div>
+
+    <!-- ব্যাচ / মৌসুম -->
+    <div id="tab-batches" class="hidden">
+      <div class="card hidden" id="batchCreateCard">
+        <h3 style="margin:0 0 10px; font-size:16px;">🗂️ নতুন ব্যাচ / মৌসুম শুরু</h3>
+        <p class="muted" style="margin:0 0 10px;">যেমন "হাঁস ব্যাচ-৩" বা "ঘের ২০২৬ মৌসুম"। এরপর আয়-খরচ-মৃত্যুর এন্ট্রিতে এই ব্যাচ বেছে নিলে ব্যাচভিত্তিক লাভ-ক্ষতি দেখা যাবে।</p>
+        <div class="row-2">
+          <div class="form-group"><label for="batchUnit">সেকশন</label><select id="batchUnit"></select></div>
+          <div class="form-group"><label for="batchName">ব্যাচের নাম</label><input type="text" id="batchName" maxlength="80" /></div>
+        </div>
+        <div class="row-2">
+          <div class="form-group"><label for="batchStart">শুরুর তারিখ</label><input type="date" id="batchStart" /></div>
+          <div class="form-group"><label for="batchQty">শুরুর সংখ্যা (টি)</label><input type="number" id="batchQty" inputmode="numeric" min="0" step="1" placeholder="0" /></div>
+        </div>
+        <div class="form-group"><label for="batchNote">নোট</label><input type="text" id="batchNote" maxlength="300" /></div>
+        <button class="btn btn-primary btn-block" id="createBatchBtn">ব্যাচ শুরু করুন</button>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:15px;">ব্যাচ তালিকা</h3>
+        <div id="batchList"></div>
+      </div>
+    </div>
+
+    <!-- ইনভেস্টমেন্ট (মালিক) -->
+    <div id="tab-invest" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 10px; font-size:16px;">🏦 মূলধন জমা বা উত্তোলন (Investment)</h3>
+        <div class="row-2">
+          <div class="form-group">
+            <label for="invType">ধরন</label>
+            <select id="invType">
+              <option value="invest">➕ মূলধন জমা (Capital Invest)</option>
+              <option value="withdraw">➖ লাভ/মূলধন উত্তোলন (Withdraw)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="invName">বিনিয়োগকারীর নাম</label>
+            <input type="text" id="invName" maxlength="80" value="মালিক (নিজস্ব)" />
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="form-group">
+            <label for="invAmount">টাকার পরিমাণ (৳)</label>
+            <input type="number" id="invAmount" inputmode="decimal" min="0" placeholder="0" />
+          </div>
+          <div class="form-group">
+            <label for="invPurpose">উদ্দেশ্য / খাত</label>
+            <input type="text" id="invPurpose" maxlength="200" placeholder="যেমন: ঘর নির্মাণ ফান্ড / বাচ্চা ক্রয়" />
+          </div>
+        </div>
+        <button class="btn btn-primary btn-block" id="submitInvBtn">সংরক্ষণ করুন</button>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:15px;">📊 ইনভেস্টমেন্ট খতিয়ান</h3>
+        <div id="investmentList"></div>
+      </div>
+    </div>
+
+    <!-- কর্মী সেটিংস (মালিক) -->
+    <div id="tab-staff" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 10px; font-size:16px;">👥 নতুন কর্মী বা ম্যানেজার নিয়োগ</h3>
+        <div class="row-2">
+          <div class="form-group">
+            <label for="staffName">কর্মীর নাম</label>
+            <input type="text" id="staffName" maxlength="60" placeholder="যেমন: হাসান" />
+          </div>
+          <div class="form-group">
+            <label for="staffPhone">মোবাইল নম্বর</label>
+            <input type="tel" id="staffPhone" inputmode="numeric" placeholder="017XXXXXXXX" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="staffUnit">কোন সেকশনে কাজ করবেন?</label>
+          <select id="staffUnit"></select>
+        </div>
+        <div class="row-3">
+          <div class="form-group">
+            <label for="staffPin">অস্থায়ী পিন (৪–৮ সংখ্যা)</label>
+            <input type="text" id="staffPin" inputmode="numeric" autocomplete="off" placeholder="প্রথম লগইনে বদলাবে" />
+          </div>
+          <div class="form-group">
+            <label for="staffRole">পদবি (Role)</label>
+            <select id="staffRole">
+              <option value="staff">জুনিয়র কর্মী (Staff)</option>
+              <option value="manager">প্রধান কর্মী (Manager)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="staffBoss">কার অধীনে কাজ করবে?</label>
+            <select id="staffBoss"></select>
+          </div>
+        </div>
+        <button class="btn btn-primary btn-block" id="createStaffBtn">কর্মী যোগ করুন</button>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:15px;">কর্মী তালিকা</h3>
+        <div id="staffList"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 10px; font-size:16px;">🏞️ নতুন সেকশন যোগ (যেমন: আরেকটি ঘের)</h3>
+        <div class="row-3">
+          <div class="form-group"><label for="unitName">নাম</label><input type="text" id="unitName" maxlength="60" placeholder="যেমন: ঘর ২ (পশ্চিম)" /></div>
+          <div class="form-group"><label for="unitKind">ধরন</label>
+            <select id="unitKind"><option value="gher">🐟 মাছের ঘের</option><option value="duck">🦆 হাঁস</option><option value="chicken">🐔 মুরগি</option><option value="goat">🐐 ছাগল</option><option value="other">🌾 অন্যান্য</option></select></div>
+          <div class="form-group"><label for="unitStock">শুরুর স্টক (টি)</label><input type="number" id="unitStock" inputmode="numeric" min="0" step="1" value="0" /></div>
+        </div>
+        <button class="btn btn-primary btn-block" id="createUnitBtn">সেকশন যোগ করুন</button>
+        <div id="unitList" style="margin-top:10px;"></div>
+      </div>
+    </div>
+
+    <!-- অডিট ও ব্যাকআপ (মালিক) -->
+    <div id="tab-audit" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 8px; font-size:16px;">💾 ব্যাকআপ</h3>
+        <p class="muted" style="margin:0 0 10px;">সব হিসাব একটি ফাইলে নামান (ছবি, পিন ও সেশন বাদে)। নিয়মিত ব্যাকআপ রাখুন।</p>
+        <button class="btn btn-primary" id="backupBtn">⬇️ সব ডেটা ডাউনলোড (JSON)</button>
+      </div>
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <h3 style="margin:0; font-size:16px;">🛡️ অডিট লগ (সর্বশেষ ৩০০)</h3>
+          <button class="btn btn-sm btn-outline" id="loadAuditBtn">🔄 লোড</button>
+        </div>
+        <div id="auditList"></div>
+      </div>
+    </div>
+    </div><!-- /main -->
+  </div><!-- /app-shell -->
+
+  <!-- বাকি আদায়/পরিশোধ -->
+  <div id="payModal" class="modal-back hidden">
+    <div class="modal">
+      <h3 style="margin:0 0 6px;">💵 আদায় / পরিশোধ</h3>
+      <p class="muted" id="payInfo" style="margin:0 0 12px;"></p>
+      <div class="form-group"><label for="payAmount">টাকার পরিমাণ (৳)</label><input type="number" id="payAmount" inputmode="decimal" min="0" /></div>
+      <div class="form-group"><label for="payDate">তারিখ</label><input type="date" id="payDate" /></div>
+      <div class="form-group"><label for="payNote">নোট</label><input type="text" id="payNote" maxlength="300" /></div>
+      <div class="err-text" id="payErr"></div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-green" style="flex:1; justify-content:center;" id="paySaveBtn">সংরক্ষণ করুন</button>
+        <button class="btn btn-outline" id="payCancelBtn">বাতিল</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- পিন পরিবর্তন -->
+  <div id="pinModal" class="modal-back hidden">
+    <div class="modal">
+      <h3 style="margin:0 0 6px;" id="pinModalTitle">🔑 পিন পরিবর্তন</h3>
+      <p class="muted" id="pinModalHint" style="margin:0 0 12px;">৪ থেকে ৮ সংখ্যার নতুন পিন দিন। 1234, 0000 বা একই সংখ্যার পিন চলবে না।</p>
+      <div class="form-group">
+        <label for="pinOld">বর্তমান পিন</label>
+        <input type="password" id="pinOld" inputmode="numeric" autocomplete="current-password" />
+      </div>
+      <div class="form-group">
+        <label for="pinNew">নতুন পিন</label>
+        <input type="password" id="pinNew" inputmode="numeric" autocomplete="new-password" />
+      </div>
+      <div class="form-group">
+        <label for="pinNew2">নতুন পিন আবার লিখুন</label>
+        <input type="password" id="pinNew2" inputmode="numeric" autocomplete="new-password" />
+      </div>
+      <div class="err-text" id="pinErr"></div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-primary" style="flex:1; justify-content:center;" id="pinSaveBtn">সংরক্ষণ করুন</button>
+        <button class="btn btn-outline" id="pinCancelBtn">বাতিল</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ছবি দেখা -->
+  <div id="photoModal" class="modal-back hidden">
+    <div class="modal">
+      <img id="photoModalImg" alt="সংযুক্ত ছবি" />
+      <button class="btn btn-outline btn-block" style="margin-top:10px;" id="photoCloseBtn">বন্ধ করুন</button>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
