@@ -15,6 +15,7 @@ const CATEGORIES = {
     "ফিড / খাবার ক্রয়": "",
     "ওষুধ ও ভ্যাকসিন": "",
     "বাচ্চা / পোনা ক্রয়": "in",
+    "পশু ক্রয় (বড় ছাগল / মুরগি / হাঁস)": "in",
     "চুন, সার ও গ্যাস ট্যাবলেট": "",
     "সেচ ও বিদ্যুৎ বিল": "",
     "কর্মী বেতন ও লেবার": "",
@@ -333,6 +334,10 @@ async function bootstrap(env, ctx) {
     ["stockMoves", `SELECT m.id, m.item_id, m.date, m.move_type, m.qty, m.unit, m.batch_id, m.note, m.entered_by, m.status FROM stock_moves m${isStaff ? " WHERE m.entered_by = ?" : ""} ORDER BY m.id DESC LIMIT 100`, a],
     ["waterLogs", `SELECT id, date, unit, batch_id, do_mgl, temp_c, ph, note, entered_by FROM water_logs WHERE status = 'ok'${own} ORDER BY id DESC LIMIT 100`, a],
     ["growth", `SELECT id, date, unit, batch_id, sample_count, total_weight_kg, avg_g, note, entered_by FROM growth_samples WHERE status = 'ok'${own} ORDER BY id DESC LIMIT 100`, a],
+    ["animals", `SELECT a.id, a.unit, a.tag, a.sex, a.source, a.acquired_date, a.mother_id, a.purchase_price, a.purchase_tx_id, a.batch_id, a.status, a.status_date, a.sale_price, a.sale_tx_id, a.note,
+        (SELECT weight_kg FROM animal_weights w WHERE w.animal_id = a.id AND w.status = 'ok' ORDER BY w.date DESC, w.id DESC LIMIT 1) AS last_kg,
+        (SELECT date FROM animal_weights w WHERE w.animal_id = a.id AND w.status = 'ok' ORDER BY w.date DESC, w.id DESC LIMIT 1) AS last_kg_date
+       FROM animals a WHERE a.status <> 'void'${isStaff && u.assigned_unit && u.assigned_unit !== "all" ? " AND a.unit = ?" : ""} ORDER BY a.id DESC LIMIT 1000`, isStaff && u.assigned_unit && u.assigned_unit !== "all" ? [u.assigned_unit] : []],
     ["recov", isAdmin ? "SELECT user_id FROM recovery_codes WHERE user_id = ?" : "SELECT 1 WHERE 0", isAdmin ? [u.id] : []],
     ["invSum", isAdmin ? "SELECT entry_type, SUM(amount) AS total FROM investments GROUP BY entry_type" : "SELECT 1 WHERE 0", []],
     ["batches", "SELECT id, unit, name, start_date, end_date, status, initial_qty, note FROM batches ORDER BY status ASC, id DESC LIMIT 200", []],
@@ -387,6 +392,7 @@ async function bootstrap(env, ctx) {
     summary: { byUnit }, wallets, categories: cats,
     batches: r.batches, dues: r.dues, payments: r.payments, daily_logs: r.dailyLogs,
     reminders: r.reminders, closings: r.closings,
+    animals: isStaff ? r.animals.map(({ purchase_price, sale_price, ...x }) => x) : r.animals,
     water_logs: r.waterLogs, growth_samples: r.growth,
     stock_items: r.stockItems, stock_moves: r.stockMoves, has_recovery: isAdmin ? r.recov.length > 0 : undefined,
     server_date: new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10),
@@ -1004,6 +1010,8 @@ async function backup(env, ctx) {
     cash_closings: await q("SELECT * FROM cash_closings"),
     daily_logs: await q("SELECT * FROM daily_logs"),
     reminders: await q("SELECT * FROM reminders"),
+    animals: await q("SELECT * FROM animals"),
+    animal_weights: await q("SELECT * FROM animal_weights"),
     water_logs: await q("SELECT * FROM water_logs"),
     growth_samples: await q("SELECT * FROM growth_samples"),
     stock_items: await q("SELECT * FROM stock_items"),
@@ -1555,6 +1563,170 @@ async function batchHealth(env, ctx, url) {
   };
 }
 
+
+// ---------- v6: পশুর আলাদা রেকর্ড (ট্যাগ, ওজন, বাচ্চা) ----------
+const SEXES = ["M", "F", "U"];
+async function checkLinkedTx(env, txId, unit, type, name) {
+  if (txId === undefined || txId === null || txId === "") return null;
+  const id = intId(txId, name);
+  const tx = await env.DB.prepare("SELECT id, unit, type, status FROM transactions WHERE id = ?").bind(id).first();
+  if (!tx || tx.unit !== unit || tx.type !== type) throw bad(`${name} এই সেকশনের সঠিক ধরনের নয়`);
+  if (tx.status !== "approved") throw bad(`${name} এখনও অনুমোদিত হয়নি — আগে অনুমোদন করান`);
+  return id;
+}
+
+async function createAnimals(env, ctx, request) {
+  const { user } = ctx;
+  const b = await readJson(request);
+  const unitRow = await getUnit(env, user, b.unit);
+  const unit = unitRow.unit_key;
+  if (!isDate(b.date) || b.date > maxDate()) throw bad("তারিখ সঠিক নয়");
+  const rawTags = Array.isArray(b.tags) ? b.tags : [b.tag];
+  const tags = rawTags.map((t) => String(t ?? "").trim()).filter(Boolean);
+  if (!tags.length) throw bad("ট্যাগ / নম্বর লিখুন");
+  if (tags.length > 50) throw bad("একসাথে সর্বোচ্চ ৫০টি যোগ করা যাবে");
+  if (tags.some((t) => t.length > 30)) throw bad("ট্যাগ অনেক বড় (সর্বোচ্চ ৩০ অক্ষর)");
+  if (new Set(tags.map((t) => t.toLowerCase())).size !== tags.length) throw bad("একই ট্যাগ দুইবার দিয়েছেন");
+  const sex = SEXES.includes(String(b.sex)) ? String(b.sex) : "U";
+  const source = b.source === "born" ? "born" : "bought";
+  const price = source === "bought" ? round2(numIn(b.purchase_price, "কেনা দাম", { min: 0, max: 1e8 })) : 0;
+  const weight = b.weight_kg === undefined || b.weight_kg === null || b.weight_kg === "" ? null : round2(numIn(b.weight_kg, "ওজন", { min: 0, max: 5000 }));
+  const note = text(b.note, 300, "নোট");
+  let motherId = null;
+  if (source === "born" && b.mother_id) {
+    motherId = intId(b.mother_id, "মা");
+    const m = await env.DB.prepare("SELECT id, unit, sex, status FROM animals WHERE id = ?").bind(motherId).first();
+    if (!m || m.unit !== unit || m.status === "void") throw bad("মা এই সেকশনের নয়");
+    if (m.sex !== "F") throw bad("মা হিসেবে স্ত্রী পশু বেছে নিন");
+  }
+  const txId = source === "bought" ? await checkLinkedTx(env, b.purchase_tx_id, unit, "expense", "ক্রয়ের এন্ট্রি") : null;
+  const batchId = await checkBatch(env, b.batch_id, unit);
+  const clientRef = b.client_ref ? text(b.client_ref, 64, "রেফারেন্স") : null;
+  if (clientRef) {
+    const dup = await env.DB.prepare("SELECT id FROM animals WHERE entered_by = ? AND client_ref = ?").bind(user.id, clientRef + "#0").first();
+    if (dup) return { success: true, duplicate: true };
+  }
+  const ph = tags.map(() => "?").join(",");
+  const clash = await env.DB.prepare(`SELECT tag FROM animals WHERE unit = ? AND status <> 'void' AND tag IN (${ph})`).bind(unit, ...tags).all();
+  if (clash.results.length) throw bad(`এই ট্যাগ আগেই আছে: ${clash.results.map((r) => r.tag).join(", ")}`);
+  if (txId) {
+    const tx = await env.DB.prepare("SELECT qty FROM transactions WHERE id = ?").bind(txId).first();
+    const used = await env.DB.prepare("SELECT COUNT(*) AS c FROM animals WHERE purchase_tx_id = ? AND status <> 'void'").bind(txId).first();
+    if (tx && used.c + tags.length > tx.qty) throw bad(`ক্রয়ের এন্ট্রিতে সংখ্যা ${tx.qty}টি, আপনি মোট ${used.c + tags.length}টি নিবন্ধন করতে চাইছেন`);
+  }
+  const stmts = [];
+  tags.forEach((tag, i) => {
+    stmts.push(env.DB.prepare("INSERT INTO animals (unit, tag, sex, source, acquired_date, mother_id, purchase_price, purchase_tx_id, batch_id, note, client_ref, entered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(unit, tag, sex, source, b.date, motherId, price, txId, batchId, note, clientRef ? clientRef + "#" + i : null, user.id));
+    if (weight && weight > 0) stmts.push(env.DB.prepare("INSERT INTO animal_weights (animal_id, unit, date, weight_kg, entered_by) VALUES (last_insert_rowid(), ?, ?, ?, ?)").bind(unit, b.date, weight, user.id));
+  });
+  stmts.push(auditStmt(env, user.id, "CREATE", "animals", 0, `${unit}: ${tags.length}টি (${source === "born" ? "বাচ্চা" : "কেনা"}) ${tags.slice(0, 5).join(", ")}`));
+  await env.DB.batch(stmts);
+  return { success: true, created: tags.length };
+}
+
+async function addAnimalWeight(env, ctx, request) {
+  const { user } = ctx;
+  const b = await readJson(request);
+  const id = intId(b.animal_id, "পশু");
+  const a = await env.DB.prepare("SELECT id, unit, status, tag FROM animals WHERE id = ?").bind(id).first();
+  if (!a || a.status === "void") throw new HttpError(404, "পশু পাওয়া যায়নি");
+  assertUnitAccess(user, a.unit);
+  if (!isDate(b.date) || b.date > maxDate()) throw bad("তারিখ সঠিক নয়");
+  const kg = round2(numIn(b.weight_kg, "ওজন (কেজি)", { min: 0, max: 5000 }));
+  if (kg <= 0) throw bad("ওজন লিখুন");
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO animal_weights (animal_id, unit, date, weight_kg, note, entered_by) VALUES (?, ?, ?, ?, ?, ?)").bind(id, a.unit, b.date, kg, text(b.note, 300, "নোট"), user.id),
+    auditStmt(env, user.id, "CREATE", "animal_weights", id, `${a.tag}: ${kg} কেজি`),
+  ]);
+  return { success: true };
+}
+
+async function setAnimalStatus(env, ctx, request) {
+  requireRole(ctx, "admin", "manager");
+  const b = await readJson(request);
+  const id = intId(b.id, "পশু");
+  const a = await env.DB.prepare("SELECT id, unit, status, tag FROM animals WHERE id = ?").bind(id).first();
+  if (!a || a.status === "void") throw new HttpError(404, "পশু পাওয়া যায়নি");
+  assertUnitAccess(ctx.user, a.unit);
+  const to = String(b.status ?? "");
+  if (!["sold", "dead", "active"].includes(to)) throw bad("অবস্থা সঠিক নয়");
+  if (to === "active") {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE animals SET status = 'active', status_date = NULL, sale_price = 0, sale_tx_id = NULL WHERE id = ?").bind(id),
+      auditStmt(env, ctx.user.id, "UPDATE", "animals", id, `${a.tag}: আবার সক্রিয়`),
+    ]);
+    return { success: true };
+  }
+  if (a.status !== "active") throw new HttpError(409, "পশুটি আগেই বিক্রি/মৃত হিসেবে দেওয়া আছে — আগে 'আবার সক্রিয়' করুন");
+  if (!isDate(b.date) || b.date > maxDate()) throw bad("তারিখ সঠিক নয়");
+  let price = 0, txId = null;
+  if (to === "sold") {
+    price = round2(numIn(b.sale_price, "বিক্রির দাম", { min: 0, max: 1e8 }));
+    txId = await checkLinkedTx(env, b.sale_tx_id, a.unit, "income", "বিক্রির এন্ট্রি");
+    if (!txId) throw bad("বিক্রির এন্ট্রি বেছে নিন (আগে \"নতুন হিসাব\"-এ আয় এন্ট্রি দিন)");
+  }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE animals SET status = ?, status_date = ?, sale_price = ?, sale_tx_id = ?, note = CASE WHEN ? <> '' THEN ? ELSE note END WHERE id = ?").bind(to, b.date, price, txId, text(b.note, 300, "নোট"), text(b.note, 300, "নোট"), id),
+    auditStmt(env, ctx.user.id, "UPDATE", "animals", id, `${a.tag}: ${to === "sold" ? "বিক্রি " + price + " ৳" : "মৃত"}`),
+  ]);
+  return { success: true };
+}
+
+async function updateAnimal(env, ctx, request) {
+  requireRole(ctx, "admin", "manager");
+  const b = await readJson(request);
+  const id = intId(b.id, "পশু");
+  const a = await env.DB.prepare("SELECT id, unit, status, tag FROM animals WHERE id = ?").bind(id).first();
+  if (!a || a.status === "void") throw new HttpError(404, "পশু পাওয়া যায়নি");
+  assertUnitAccess(ctx.user, a.unit);
+  const tag = text(b.tag ?? a.tag, 30, "ট্যাগ", true);
+  const sex = SEXES.includes(String(b.sex)) ? String(b.sex) : null;
+  const price = b.purchase_price === undefined ? null : round2(numIn(b.purchase_price, "কেনা দাম", { min: 0, max: 1e8 }));
+  if (tag !== a.tag) {
+    const c = await env.DB.prepare("SELECT id FROM animals WHERE unit = ? AND tag = ? AND status <> 'void' AND id <> ?").bind(a.unit, tag, id).first();
+    if (c) throw bad("এই ট্যাগ আগেই আছে");
+  }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE animals SET tag = ?, sex = COALESCE(?, sex), purchase_price = COALESCE(?, purchase_price), note = ? WHERE id = ?").bind(tag, sex, price, text(b.note, 300, "নোট"), id),
+    auditStmt(env, ctx.user.id, "UPDATE", "animals", id, `${a.tag} → ${tag}`),
+  ]);
+  return { success: true };
+}
+
+async function voidAnimal(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.id, "পশু");
+  const a = await env.DB.prepare("SELECT id, status, tag FROM animals WHERE id = ?").bind(id).first();
+  if (!a || a.status === "void") throw new HttpError(404, "পশু পাওয়া যায়নি");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE animals SET status = 'void' WHERE id = ?").bind(id),
+    auditStmt(env, ctx.user.id, "VOID", "animals", id, `ভুল এন্ট্রি বাতিল: ${a.tag}`),
+  ]);
+  return { success: true };
+}
+
+async function animalDetail(env, ctx, url) {
+  const id = intId(url.searchParams.get("id"), "পশু");
+  const a = await env.DB.prepare("SELECT * FROM animals WHERE id = ?").bind(id).first();
+  if (!a || a.status === "void") throw new HttpError(404, "পশু পাওয়া যায়নি");
+  assertUnitAccess(ctx.user, a.unit);
+  const [w, kids] = await env.DB.batch([
+    env.DB.prepare("SELECT id, date, weight_kg, note FROM animal_weights WHERE animal_id = ? AND status = 'ok' ORDER BY date, id").bind(id),
+    env.DB.prepare("SELECT id, tag, sex, acquired_date, status FROM animals WHERE mother_id = ? AND status <> 'void' ORDER BY acquired_date").bind(id),
+  ]);
+  const ws = w.results;
+  let gain = null;
+  if (ws.length >= 2) {
+    const days = Math.round((Date.parse(ws[ws.length - 1].date) - Date.parse(ws[0].date)) / 86400000);
+    if (days > 0) gain = round2(((ws[ws.length - 1].weight_kg - ws[0].weight_kg) * 1000) / days);
+  }
+  const canSeeMoney = ctx.user.role !== "staff";
+  const out = { id: a.id, unit: a.unit, tag: a.tag, sex: a.sex, source: a.source, acquired_date: a.acquired_date, mother_id: a.mother_id, status: a.status, status_date: a.status_date, note: a.note };
+  if (canSeeMoney) Object.assign(out, { purchase_price: a.purchase_price, sale_price: a.sale_price, profit: a.status === "sold" ? round2(a.sale_price - a.purchase_price) : null });
+  return { animal: out, weights: ws, gain_g_per_day: gain, kids: kids.results };
+}
+
 // ---------- রাউটার ----------
 async function handleApi(env, request, url) {
   const route = `${request.method} ${url.pathname}`;
@@ -1595,6 +1767,12 @@ async function handleApi(env, request, url) {
     case "POST /api/growth-samples/void": return voidHealthRow(env, ctx, request, "growth_samples", "নমুনা ওজন বাতিল");
     case "POST /api/vaccine-plan": return createVaccinePlan(env, ctx, request);
     case "GET /api/batch-health": return batchHealth(env, ctx, url);
+    case "POST /api/animals": return createAnimals(env, ctx, request);
+    case "POST /api/animals/weight": return addAnimalWeight(env, ctx, request);
+    case "POST /api/animals/status": return setAnimalStatus(env, ctx, request);
+    case "POST /api/animals/update": return updateAnimal(env, ctx, request);
+    case "POST /api/animals/void": return voidAnimal(env, ctx, request);
+    case "GET /api/animal": return animalDetail(env, ctx, url);
     case "POST /api/cash-closing": return cashClosing(env, ctx, request);
     case "POST /api/transactions": return createTransaction(env, ctx, request);
     case "POST /api/transactions/status": return txStatus(env, ctx, request);

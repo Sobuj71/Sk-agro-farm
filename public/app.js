@@ -170,7 +170,7 @@ function switchTab(name) {
   document.querySelectorAll('#tabBar .nav-item').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   closeSidebar();
   window.scrollTo(0, 0);
-  ['dashboard', 'entry', 'mortality', 'daily', 'dues', 'stock', 'wallet', 'reports', 'batches', 'health', 'invest', 'staff', 'workers', 'partners', 'audit'].forEach((t) => $('tab-' + t).classList.add('hidden'));
+  ['dashboard', 'entry', 'mortality', 'daily', 'dues', 'stock', 'wallet', 'reports', 'batches', 'animals', 'health', 'invest', 'staff', 'workers', 'partners', 'audit'].forEach((t) => $('tab-' + t).classList.add('hidden'));
   $('tab-' + name).classList.remove('hidden');
   if (name === 'workers') loadWorkers();
   if (name === 'partners') loadPartners();
@@ -510,6 +510,7 @@ function renderAll() {
   renderUnitList();
   renderStock();
   renderHealth();
+  renderAnimals();
 }
 
 function renderDashboard() {
@@ -724,6 +725,7 @@ function renderUnitSelects() {
   fillUnitSelect('mortUnit');
   fillUnitSelect('dailyUnit');
   fillUnitSelect('wUnit');
+  fillUnitSelect('anUnit');
   fillUnitSelect('gUnit');
   fillUnitSelect('remUnit', { all: true, allLabel: 'সব সেকশন' });
   fillUnitSelect('batchUnit');
@@ -1439,6 +1441,123 @@ async function printBatchReport(id) {
   });
 }
 
+// ====== v6: পশুর তালিকা (ট্যাগ, ওজন, বাচ্চা, বিক্রি) ======
+const SEX_LABEL = { M: 'পুরুষ', F: 'স্ত্রী', U: '' };
+const ST_LABEL = { active: 'চলমান', sold: 'বিক্রি', dead: 'মৃত' };
+let anRef = newRef();
+function txLinkLabel(t, kind) {
+  const used = (appData.animals || []).filter((a) => (kind === 'buy' ? a.purchase_tx_id : a.sale_tx_id) === t.id).length;
+  return `#${t.id} ${t.date} ${t.category} (${fmt(t.qty)}টি, নিবন্ধিত ${used}/${fmt(t.qty)})${t.party_name ? ' — ' + t.party_name : ''}`;
+}
+function renderAnimalForm() {
+  if (!appData) return;
+  const born = $('anSource').value === 'born';
+  const unit = $('anUnit').value;
+  $('anDateLbl').textContent = born ? 'জন্মের তারিখ' : 'কেনার তারিখ';
+  $('anPriceBox').classList.toggle('hidden', born);
+  $('anTxBox').classList.toggle('hidden', born);
+  $('anMotherBox').classList.toggle('hidden', !born);
+  const moms = (appData.animals || []).filter((a) => a.unit === unit && a.sex === 'F' && a.status === 'active');
+  const prevM = $('anMother').value;
+  $('anMother').innerHTML = '<option value="">— মা বেছে নিন (ঐচ্ছিক) —</option>' + moms.map((a) => `<option value="${esc(a.id)}">${esc(a.tag)}</option>`).join('');
+  if (prevM && [...$('anMother').options].some((o) => o.value === prevM)) $('anMother').value = prevM;
+  const buys = (appData.transactions || []).filter((t) => t.unit === unit && t.type === 'expense' && t.status === 'approved' && t.stock_effect === 'in');
+  const prevT = $('anTx').value;
+  $('anTx').innerHTML = '<option value="">— বেছে নেব না —</option>' + buys.map((t) => `<option value="${esc(t.id)}">${esc(txLinkLabel(t, 'buy'))}</option>`).join('');
+  if (prevT && [...$('anTx').options].some((o) => o.value === prevT)) $('anTx').value = prevT;
+}
+async function saveAnimals() {
+  const born = $('anSource').value === 'born';
+  const tags = $('anTags').value.split(/[,\n،]+/).map((x) => x.trim()).filter(Boolean);
+  if (!tags.length) return toast('ট্যাগ / নম্বর লিখুন', true);
+  const body = { unit: $('anUnit').value, source: born ? 'born' : 'bought', tags, sex: $('anSex').value, date: $('anDate').value, weight_kg: numOrUndef('anKg'), note: $('anNote').value, client_ref: anRef };
+  if (born) body.mother_id = parseInt($('anMother').value, 10) || undefined;
+  else { body.purchase_price = numOrUndef('anPrice'); body.purchase_tx_id = parseInt($('anTx').value, 10) || undefined; }
+  await guarded($('anSaveBtn'), async () => {
+    const r = await api('/api/animals', { method: 'POST', body });
+    toast(r.duplicate ? 'আগেই যোগ হয়েছে' : `${fmt(r.created)}টি পশু যোগ হয়েছে`);
+    ['anTags', 'anKg', 'anPrice', 'anNote'].forEach((id) => { $(id).value = ''; });
+    anRef = newRef();
+    await loadData();
+  });
+}
+function renderAnimals() {
+  if (!$('tab-animals') || !appData) return;
+  renderAnimalForm();
+  const all = (appData.animals || []).filter((a) => unitFilter === 'all' || a.unit === unitFilter);
+  const f = $('anFilter').value;
+  const q = $('anSearch').value.trim().toLowerCase();
+  const rows = all.filter((a) => (f === 'all' || a.status === f) && (!q || a.tag.toLowerCase().includes(q)));
+  const cnt = (st) => all.filter((a) => a.status === st).length;
+  $('anSummary').textContent = `চলমান ${fmt(cnt('active'))}টি | বিক্রি ${fmt(cnt('sold'))}টি | মৃত ${fmt(cnt('dead'))}টি`;
+  const isStaff = currentUser.role === 'staff';
+  const tag = (id) => { const a = (appData.animals || []).find((x) => x.id === id); return a ? a.tag : ''; };
+  $('anList').innerHTML = rows.slice(0, 200).map((a) => {
+    const profit = a.status === 'sold' && a.purchase_price !== undefined ? a.sale_price - a.purchase_price : null;
+    const info = [unitName(a.unit), SEX_LABEL[a.sex], a.source === 'born' ? '👶 নিজের' + (a.mother_id ? ' (মা ' + tag(a.mother_id) + ')' : '') : '🛒 কেনা', a.last_kg ? `⚖️ ${fmt(a.last_kg)} কেজি (${a.last_kg_date})` : ''].filter(Boolean).join(' | ');
+    const money = isStaff ? '' : (a.status === 'sold' ? `<br><small>বিক্রি ${fmt(a.sale_price)}৳${a.purchase_price ? ' | কেনা ' + fmt(a.purchase_price) + '৳ | <b style="color:' + (profit >= 0 ? 'var(--green)' : 'var(--red)') + '">' + (profit >= 0 ? 'লাভ ' : 'ক্ষতি ') + fmt(Math.abs(profit)) + '৳</b>' : ''}</small>` : '');
+    const btns = a.status === 'active'
+      ? `<button class="btn btn-sm btn-outline" data-act="an-weight" data-id="${esc(a.id)}">⚖️ ওজন</button>${a.sex === 'F' ? `<button class="btn btn-sm btn-outline" data-act="an-kid" data-id="${esc(a.id)}">👶 বাচ্চা</button>` : ''}${isStaff ? '' : `<button class="btn btn-sm btn-green" data-act="an-sell" data-id="${esc(a.id)}">✅ বিক্রি</button><button class="btn btn-sm btn-amber" data-act="an-dead" data-id="${esc(a.id)}">☠️ মৃত</button>`}`
+      : (isStaff ? '' : `<button class="btn btn-sm btn-outline" data-act="an-reopen" data-id="${esc(a.id)}">↩️ আবার চলমান</button>`);
+    return `<div class="list-item"><div><b data-act="an-detail" data-id="${esc(a.id)}" style="cursor:pointer;text-decoration:underline;">${esc(a.tag)}</b> <span class="badge ${a.status === 'active' ? 'badge-blue' : a.status === 'sold' ? 'badge-green' : 'badge-red'}">${esc(ST_LABEL[a.status])}</span><br><small class="muted">${esc(info)}${a.status !== 'active' && a.status_date ? ' | ' + esc(a.status_date) : ''}</small>${money}</div><div class="actions">${btns}</div></div>`;
+  }).join('') || '<p class="muted">কোনো পশু নেই</p>';
+}
+let anModalMode = null, anModalId = null;
+function openAnimalModal(mode, id) {
+  const a = (appData.animals || []).find((x) => String(x.id) === String(id));
+  if (!a) return;
+  anModalMode = mode; anModalId = a.id;
+  $('anmErr').textContent = '';
+  $('anmDate').value = todayStr(); $('anmVal').value = ''; $('anmNote').value = '';
+  $('anmTxBox').classList.toggle('hidden', mode !== 'an-sell');
+  $('anmValBox').classList.toggle('hidden', mode === 'an-dead');
+  if (mode === 'an-weight') { $('anModalTitle').textContent = `⚖️ ওজন — ${a.tag}`; $('anModalInfo').textContent = a.last_kg ? `আগের ওজন: ${a.last_kg} কেজি (${a.last_kg_date})` : 'প্রথম ওজন'; $('anmValLbl').textContent = 'ওজন (কেজি)'; }
+  else if (mode === 'an-sell') {
+    $('anModalTitle').textContent = `✅ বিক্রি — ${a.tag}`;
+    $('anModalInfo').textContent = 'আগে "নতুন হিসাব"-এ আয় (ছাগল/মুরগি/হাঁস বিক্রি) এন্ট্রি দিন ও অনুমোদন করান, তারপর এখানে সেটি বেছে নিন।';
+    $('anmValLbl').textContent = 'এই পশুর বিক্রির দাম (৳)';
+    const sells = (appData.transactions || []).filter((t) => t.unit === a.unit && t.type === 'income' && t.status === 'approved' && t.stock_effect === 'out');
+    $('anmTx').innerHTML = '<option value="">— বেছে নিন —</option>' + sells.map((t) => `<option value="${esc(t.id)}">${esc(txLinkLabel(t, 'sell'))}</option>`).join('');
+  } else { $('anModalTitle').textContent = `☠️ মৃত — ${a.tag}`; $('anModalInfo').textContent = 'আগে "মৃত্যু / স্টক" ট্যাবে মৃত্যু এন্ট্রি দিয়েছেন তো? এখানে শুধু এই পশুর অবস্থা বদলাবে, সংখ্যা বদলাবে না।'; }
+  $('anModal').classList.remove('hidden');
+}
+async function saveAnimalModal() {
+  const date = $('anmDate').value;
+  const val = parseFloat($('anmVal').value);
+  let path, body;
+  if (anModalMode === 'an-weight') { if (!(val > 0)) { $('anmErr').textContent = 'ওজন লিখুন'; return; } path = '/api/animals/weight'; body = { animal_id: anModalId, date, weight_kg: val, note: $('anmNote').value }; }
+  else if (anModalMode === 'an-sell') {
+    const tx = parseInt($('anmTx').value, 10);
+    if (!tx) { $('anmErr').textContent = 'বিক্রির এন্ট্রি বেছে নিন'; return; }
+    if (!(val >= 0) || Number.isNaN(val)) { $('anmErr').textContent = 'বিক্রির দাম লিখুন'; return; }
+    path = '/api/animals/status'; body = { id: anModalId, status: 'sold', date, sale_price: val, sale_tx_id: tx, note: $('anmNote').value };
+  } else { path = '/api/animals/status'; body = { id: anModalId, status: 'dead', date, note: $('anmNote').value }; }
+  await guarded($('anmSaveBtn'), async () => {
+    try { await api(path, { method: 'POST', body }); } catch (e) { $('anmErr').textContent = e.message; throw e; }
+    $('anModal').classList.add('hidden');
+    toast('সংরক্ষিত হয়েছে');
+    await loadData();
+  });
+}
+async function showAnimalDetail(id) {
+  await guarded(null, async () => {
+    const d = await api('/api/animal?id=' + encodeURIComponent(id));
+    const a = d.animal;
+    $('anDetailTitle').textContent = `${a.tag} — বিস্তারিত`;
+    const canEdit = currentUser.role !== 'staff';
+    $('anDetail').innerHTML = `
+      <p style="margin:0 0 6px;">${esc(unitName(a.unit))} | ${esc(SEX_LABEL[a.sex] || 'লিঙ্গ অজানা')} | ${a.source === 'born' ? 'নিজের বাচ্চা' : 'কেনা'} | ${esc(a.acquired_date)} | ${esc(ST_LABEL[a.status])}</p>
+      ${a.purchase_price !== undefined ? `<p style="margin:0 0 6px;">কেনা দাম: ${fmt(a.purchase_price)}৳${a.status === 'sold' ? ` | বিক্রি: ${fmt(a.sale_price)}৳ | ${a.profit >= 0 ? 'লাভ' : 'ক্ষতি'} ${fmt(Math.abs(a.profit))}৳` : ''}</p>` : ''}
+      <b>ওজনের ইতিহাস</b>${d.gain_g_per_day !== null ? ` <small class="muted">(দৈনিক গড় বৃদ্ধি ${fmt(d.gain_g_per_day)} গ্রাম)</small>` : ''}
+      ${d.weights.map((w) => `<div class="list-item"><div>${esc(w.date)} — <b>${fmt(w.weight_kg)} কেজি</b>${w.note ? ' <small class="muted">' + esc(w.note) + '</small>' : ''}</div></div>`).join('') || '<p class="muted">কোনো ওজন নেই</p>'}
+      <b>বাচ্চা (${fmt(d.kids.length)}টি)</b>
+      ${d.kids.map((k) => `<div class="list-item"><div>${esc(k.tag)} <small class="muted">${esc(k.acquired_date)} | ${esc(ST_LABEL[k.status])}</small></div></div>`).join('') || '<p class="muted">কোনো বাচ্চা নেই</p>'}
+      ${canEdit && currentUser.role === 'admin' ? `<button class="btn btn-sm btn-red" data-act="an-void" data-id="${esc(a.id)}">🗑️ ভুল এন্ট্রি মুছুন</button>` : ''}`;
+    $('anDetailCard').classList.remove('hidden');
+    $('anDetailCard').scrollIntoView({ behavior: 'smooth' });
+  });
+}
+
 // ====== CSV ======
 async function exportCSV() {
   await guarded($('exportBtn'), async () => {
@@ -1516,6 +1635,13 @@ function bind() {
   // v3
   ['txUnit', 'mortUnit', 'dailyUnit', 'repUnit', 'wUnit', 'gUnit'].forEach((id) => $(id).addEventListener('change', refreshBatchSelects));
   $('submitDailyBtn').addEventListener('click', submitDaily);
+  $('anSaveBtn').addEventListener('click', saveAnimals);
+  $('anUnit').addEventListener('change', renderAnimalForm);
+  $('anSource').addEventListener('change', renderAnimalForm);
+  $('anFilter').addEventListener('change', renderAnimals);
+  $('anSearch').addEventListener('input', renderAnimals);
+  $('anmSaveBtn').addEventListener('click', saveAnimalModal);
+  $('anmCancelBtn').addEventListener('click', () => $('anModal').classList.add('hidden'));
   $('submitWaterBtn').addEventListener('click', submitWater);
   $('submitGrowthBtn').addEventListener('click', submitGrowth);
   $('makeVaccineBtn').addEventListener('click', makeVaccinePlan);
@@ -1552,6 +1678,11 @@ function bind() {
     else if (act === 'goto-security') switchTab('audit');
     else if (act === 'batch-analysis') showBatchAnalysis(id);
     else if (act === 'batch-print') printBatchReport(id);
+    else if (act === 'an-weight' || act === 'an-sell' || act === 'an-dead') openAnimalModal(act, id);
+    else if (act === 'an-kid') { $('anSource').value = 'born'; const m = (appData.animals || []).find((x) => String(x.id) === String(id)); if (m) $('anUnit').value = m.unit; renderAnimalForm(); $('anMother').value = id; $('anTags').focus(); $('anTags').scrollIntoView({ behavior: 'smooth' }); }
+    else if (act === 'an-detail') showAnimalDetail(id);
+    else if (act === 'an-reopen') { if (confirm('আবার চলমান করবেন?')) guarded(null, async () => { await api('/api/animals/status', { method: 'POST', body: { id: Number(id), status: 'active' } }); await loadData(); }); }
+    else if (act === 'an-void') { if (confirm('ভুল এন্ট্রি হিসেবে মুছে ফেলবেন? (শুধু ভুল করে যোগ হলে)')) guarded(null, async () => { await api('/api/animals/void', { method: 'POST', body: { id: Number(id) } }); $('anDetailCard').classList.add('hidden'); await loadData(); }); }
     else if (act === 'water-void') { if (confirm('এই পানির মান এন্ট্রি বাতিল করবেন?')) guarded(null, async () => { await api('/api/water-logs/void', { method: 'POST', body: { id: Number(id) } }); await loadData(); }); }
     else if (act === 'sample-void') { if (confirm('এই নমুনা ওজন বাতিল করবেন?')) guarded(null, async () => { await api('/api/growth-samples/void', { method: 'POST', body: { id: Number(id) } }); await loadData(); }); }
     else if (act === 'sm-void') { if (confirm('এই গুদাম এন্ট্রি বাতিল করবেন?')) guarded(null, async () => { await api('/api/stock/void', { method: 'POST', body: { id: Number(id) } }); await loadData(); }); }
@@ -1588,6 +1719,7 @@ function boot() {
   $('mortDate').value = todayStr();
   $('dailyDate').value = todayStr();
   $('wDate').value = todayStr();
+  $('anDate').value = todayStr();
   $('gDate').value = todayStr();
   $('vStart').value = todayStr();
   $('smDate').value = todayStr();

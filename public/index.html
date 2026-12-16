@@ -150,6 +150,7 @@
         <button class="nav-item" data-tab="entry"><span class="nav-ico">➕</span>নতুন হিসাব (আয়/খরচ)</button>
         <button class="nav-item" data-tab="mortality"><span class="nav-ico">🩺</span>মৃত্যু / স্টক</button>
         <button class="nav-item" data-tab="daily"><span class="nav-ico">📝</span>দৈনিক লগ ও রিমাইন্ডার</button>
+        <button class="nav-item" data-tab="animals"><span class="nav-ico">🐐</span>পশুর তালিকা (ট্যাগ)</button>
         <button class="nav-item" data-tab="health"><span class="nav-ico">🧪</span>পানি, ওজন ও টিকা</button>
         <button class="nav-item" data-tab="dues"><span class="nav-ico">📒</span>বাকি খাতা</button>
         <button class="nav-item" data-tab="stock"><span class="nav-ico">📦</span>গুদাম (ফিড/ওষুধ)</button>
@@ -427,6 +428,61 @@
       <div class="card">
         <h3 style="margin:0 0 8px; font-size:15px;">সাম্প্রতিক দৈনিক লগ</h3>
         <div id="dailyList"></div>
+      </div>
+    </div>
+
+    <!-- পশুর তালিকা -->
+    <div id="tab-animals" class="hidden">
+      <div class="card">
+        <details>
+          <summary style="cursor:pointer;font-weight:700;">📖 কেনা ও বিক্রির সঠিক নিয়ম (পড়ে নিন)</summary>
+          <div style="margin-top:8px;line-height:1.7;">
+            <b>🛒 পশু কিনলে:</b><br>
+            ১) "নতুন হিসাব" → খরচ → <b>"পশু ক্রয় (বড় ছাগল / মুরগি / হাঁস)"</b> — সংখ্যা ও মোট টাকা দিন। (বাচ্চা কিনলে "বাচ্চা / পোনা ক্রয়")। এতেই সেকশনের সংখ্যা বাড়বে।<br>
+            ২) মালিক/প্রধান কর্মী অনুমোদন করলে এখানে "কেনা পশু যোগ" করুন — প্রতিটির ট্যাগ লিখুন (কানের ট্যাগ বা রং/নম্বর), আর ক্রয়ের এন্ট্রিটি বেছে নিন।<br>
+            ⚠️ এখানে যোগ করলে সেকশনের সংখ্যা আবার বাড়ে না — সংখ্যা শুধু "নতুন হিসাব" থেকে বাড়ে/কমে।<br><br>
+            <b>💰 পশু বিক্রি করলে:</b><br>
+            ১) "নতুন হিসাব" → আয় → <b>"ছাগল বিক্রি"</b> (বা মুরগি/হাঁস) — কয়টি ও কত কেজি, ক্রেতার নাম দিন। টাকা কম পেলে "পরিশোধ" ঘরে যা পেয়েছেন লিখুন, বাকিটা "বাকি খাতা"-য় থাকবে।<br>
+            ২) অনুমোদনের পর এখানে সেই পশুর পাশে <b>"✅ বিক্রি"</b> চেপে বিক্রির এন্ট্রি বেছে নিন ও দাম লিখুন — প্রতি পশুর লাভ-ক্ষতি দেখা যাবে।<br><br>
+            <b>☠️ মারা গেলে:</b> আগে "মৃত্যু / স্টক" ট্যাবে মৃত্যু এন্ট্রি দিন, তারপর এখানে "☠️ মৃত" চাপুন।<br>
+            <b>👶 বাচ্চা হলে:</b> মায়ের পাশে "👶 বাচ্চা" চাপুন। সেকশনের মোট সংখ্যায় বাচ্চা যোগ করতে "মৃত্যু / স্টক" ট্যাবে <b>"🐣 নতুন জন্ম"</b> এন্ট্রি দিন (খরচ লাগে না)। এখানে শুধু ট্যাগ-ভিত্তিক রেকর্ড হয়।<br>
+            <b>ℹ️ ব্রয়লার ও হাঁসের ঝাঁকের জন্য</b> প্রতিটির ট্যাগ রাখা বাস্তবসম্মত নয় — তাদের জন্য "ব্যাচ" ব্যবহার করুন। ট্যাগ রাখুন ছাগল ও প্রজননের মুরগি-হাঁসের জন্য।
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 10px; font-size:16px;">➕ পশু যোগ করুন</h3>
+        <div class="row-2">
+          <div class="form-group"><label for="anUnit">সেকশন</label><select id="anUnit"></select></div>
+          <div class="form-group"><label for="anSource">কীভাবে এলো?</label><select id="anSource"><option value="bought">🛒 কিনেছি</option><option value="born">👶 নিজের বাচ্চা হয়েছে</option></select></div>
+        </div>
+        <div class="form-group"><label for="anTags">ট্যাগ / নম্বর (একাধিক হলে কমা দিয়ে)</label><input type="text" id="anTags" maxlength="1500" placeholder="যেমন: G-01, G-02, G-03" /></div>
+        <div class="row-2">
+          <div class="form-group"><label for="anSex">লিঙ্গ</label><select id="anSex"><option value="U">জানি না</option><option value="F">স্ত্রী</option><option value="M">পুরুষ</option></select></div>
+          <div class="form-group"><label for="anDate" id="anDateLbl">কেনার তারিখ</label><input type="date" id="anDate" /></div>
+        </div>
+        <div class="row-2">
+          <div class="form-group"><label for="anKg">ওজন (কেজি, ঐচ্ছিক)</label><input type="number" id="anKg" inputmode="decimal" min="0" step="0.1" /></div>
+          <div class="form-group" id="anPriceBox"><label for="anPrice">প্রতিটির কেনা দাম (৳)</label><input type="number" id="anPrice" inputmode="decimal" min="0" /></div>
+        </div>
+        <div class="form-group hidden" id="anMotherBox"><label for="anMother">মা</label><select id="anMother"></select></div>
+        <div class="form-group" id="anTxBox"><label for="anTx">ক্রয়ের এন্ট্রি (ঐচ্ছিক, মিলিয়ে দেখার জন্য)</label><select id="anTx"></select></div>
+        <div class="form-group"><label for="anNote">নোট</label><input type="text" id="anNote" maxlength="300" placeholder="ঐচ্ছিক" /></div>
+        <button class="btn btn-primary btn-block" id="anSaveBtn">পশু যোগ করুন</button>
+      </div>
+
+      <div class="card">
+        <div class="row-2">
+          <div class="form-group"><label for="anFilter">দেখান</label><select id="anFilter"><option value="active">চলমান</option><option value="sold">বিক্রি হয়েছে</option><option value="dead">মারা গেছে</option><option value="all">সব</option></select></div>
+          <div class="form-group"><label for="anSearch">ট্যাগ খুঁজুন</label><input type="text" id="anSearch" placeholder="ট্যাগ" /></div>
+        </div>
+        <div id="anSummary" class="muted" style="margin-bottom:8px;"></div>
+        <div id="anList"></div>
+      </div>
+      <div class="card hidden" id="anDetailCard">
+        <h3 style="margin:0 0 8px; font-size:15px;" id="anDetailTitle">বিস্তারিত</h3>
+        <div id="anDetail"></div>
       </div>
     </div>
 
@@ -843,6 +899,23 @@
       <div style="display:flex; gap:8px;">
         <button class="btn btn-green" style="flex:1; justify-content:center;" id="moneySaveBtn">সংরক্ষণ করুন</button>
         <button class="btn btn-outline" id="moneyCancelBtn">বাতিল</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- পশুর কাজ (ওজন / বিক্রি / মৃত) -->
+  <div id="anModal" class="modal-back hidden">
+    <div class="modal">
+      <h3 style="margin:0 0 6px;" id="anModalTitle"></h3>
+      <p class="muted" id="anModalInfo" style="margin:0 0 12px;"></p>
+      <div class="form-group"><label for="anmDate">তারিখ</label><input type="date" id="anmDate" /></div>
+      <div class="form-group" id="anmValBox"><label for="anmVal" id="anmValLbl"></label><input type="number" id="anmVal" inputmode="decimal" min="0" step="0.01" /></div>
+      <div class="form-group hidden" id="anmTxBox"><label for="anmTx">বিক্রির এন্ট্রি (আয়)</label><select id="anmTx"></select></div>
+      <div class="form-group"><label for="anmNote">নোট</label><input type="text" id="anmNote" maxlength="300" /></div>
+      <div class="err-text" id="anmErr"></div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-green" style="flex:1; justify-content:center;" id="anmSaveBtn">সংরক্ষণ করুন</button>
+        <button class="btn btn-outline" id="anmCancelBtn">বাতিল</button>
       </div>
     </div>
   </div>
