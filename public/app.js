@@ -170,8 +170,10 @@ function switchTab(name) {
   document.querySelectorAll('#tabBar .nav-item').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   closeSidebar();
   window.scrollTo(0, 0);
-  ['dashboard', 'entry', 'mortality', 'daily', 'dues', 'wallet', 'reports', 'batches', 'invest', 'staff', 'audit'].forEach((t) => $('tab-' + t).classList.add('hidden'));
+  ['dashboard', 'entry', 'mortality', 'daily', 'dues', 'stock', 'wallet', 'reports', 'batches', 'invest', 'staff', 'workers', 'partners', 'audit'].forEach((t) => $('tab-' + t).classList.add('hidden'));
   $('tab-' + name).classList.remove('hidden');
+  if (name === 'workers') loadWorkers();
+  if (name === 'partners') loadPartners();
 }
 
 function openSidebar() {
@@ -506,6 +508,7 @@ function renderAll() {
   renderClosings();
   renderBatches();
   renderUnitList();
+  renderStock();
 }
 
 function renderDashboard() {
@@ -570,6 +573,7 @@ function renderDashboard() {
   const pendingTx = appData.transactions.filter((t) => t.status === 'pending_verify' || t.status === 'pending_approve');
   const pendingMort = appData.mortality.filter((m) => m.status === 'pending_verify' || m.status === 'pending_approve');
   const pc = pendingTx.length + pendingMort.length;
+  $('recoveryBanner').classList.toggle('hidden', !(currentUser.role === 'admin' && appData.has_recovery === false));
   $('navPending').textContent = pc;
   $('navPending').classList.toggle('hidden', pc === 0);
   $('viewLabel').textContent = unitFilter === 'all' ? 'দেখছেন: সব সেকশন' : 'দেখছেন: ' + unitName(unitFilter);
@@ -739,7 +743,7 @@ function refreshBatchSelects() {
 const mortRate = (u) => { const t = (u.current_stock || 0) + (u.total_dead || 0); return t > 0 ? (u.total_dead / t) * 100 : 0; };
 
 // ====== v3: অফলাইন কিউ (IndexedDB) ======
-const QUEUEABLE = ['/api/transactions', '/api/mortality', '/api/daily-logs', '/api/payments'];
+const QUEUEABLE = ['/api/transactions', '/api/mortality', '/api/daily-logs', '/api/payments', '/api/stock/move'];
 let offlineMode = false;
 function idb() {
   return new Promise((res, rej) => {
@@ -998,7 +1002,7 @@ async function createBatch() {
 }
 function renderBatches() {
   $('batchCreateCard').classList.toggle('hidden', currentUser.role === 'staff');
-  $('batchList').innerHTML = (appData.batches || []).map((b) => `<div class="list-item"><div><b>${esc(b.name)}</b> (${esc(unitName(b.unit))})<br><small class="muted">শুরু ${esc(b.start_date)}${b.end_date ? ' | শেষ ' + esc(b.end_date) : ''} | শুরুর সংখ্যা ${fmt(b.initial_qty)}${b.note ? ' | ' + esc(b.note) : ''}</small></div><div class="actions"><span class="badge ${b.status === 'open' ? 'badge-blue' : 'badge-amber'}">${b.status === 'open' ? 'চলমান' : 'শেষ'}</span><button class="btn btn-sm btn-outline" data-act="batch-report" data-id="${esc(b.id)}" data-unit="${esc(b.unit)}">📈 লাভ-ক্ষতি</button>${currentUser.role === 'admin' && b.status === 'open' ? `<button class="btn btn-sm btn-amber" data-act="batch-close" data-id="${esc(b.id)}">🔒 শেষ করুন</button>` : ''}</div></div>`).join('') || '<p class="muted">কোনো ব্যাচ নেই</p>';
+  $('batchList').innerHTML = (appData.batches || []).map((b) => `<div class="list-item"><div><b>${esc(b.name)}</b> (${esc(unitName(b.unit))})<br><small class="muted">শুরু ${esc(b.start_date)}${b.end_date ? ' | শেষ ' + esc(b.end_date) : ''} | শুরুর সংখ্যা ${fmt(b.initial_qty)}${b.note ? ' | ' + esc(b.note) : ''}</small></div><div class="actions"><span class="badge ${b.status === 'open' ? 'badge-blue' : 'badge-amber'}">${b.status === 'open' ? 'চলমান' : 'শেষ'}</span>${currentUser.role !== 'staff' ? `<button class="btn btn-sm btn-primary" data-act="batch-analysis" data-id="${esc(b.id)}">📊 বিশ্লেষণ</button>` : ''}<button class="btn btn-sm btn-outline" data-act="batch-report" data-id="${esc(b.id)}" data-unit="${esc(b.unit)}">📈 রিপোর্ট</button>${currentUser.role === 'admin' && b.status === 'open' ? `<button class="btn btn-sm btn-amber" data-act="batch-close" data-id="${esc(b.id)}">🔒 শেষ করুন</button>` : ''}</div></div>`).join('') || '<p class="muted">কোনো ব্যাচ নেই</p>';
 }
 
 // ====== v3: রিপোর্ট ======
@@ -1098,6 +1102,216 @@ async function downloadBackup() {
   });
 }
 
+// ====== v4: পিন পুনরুদ্ধার ======
+async function doRecover() {
+  $('recErr').textContent = '';
+  const phone = $('recPhone').value.trim();
+  const code = $('recCodeIn').value.trim();
+  const new_pin = $('recNew').value.trim();
+  if (!phone || !code || !new_pin) { $('recErr').textContent = 'সব ঘর পূরণ করুন'; return; }
+  await guarded($('recSubmitBtn'), async () => {
+    try {
+      await api('/api/recover', { method: 'POST', body: { phone, code, new_pin } });
+    } catch (e) { $('recErr').textContent = e.message; return; }
+    $('recoverModal').classList.add('hidden');
+    $('loginPhone').value = phone;
+    ['recCodeIn', 'recNew'].forEach((id) => { $(id).value = ''; });
+    toast('পিন বদলেছে। নতুন পিন দিয়ে লগইন করুন। নিরাপত্তার জন্য লগইনের পর নতুন পুনরুদ্ধার কোড বানিয়ে নিন।');
+  });
+}
+async function genRecovery() {
+  const pin = $('recPin').value.trim();
+  if (!pin) return toast('বর্তমান পিন দিন', true);
+  await guarded($('recGenBtn'), async () => {
+    const r = await api('/api/recovery-code', { method: 'POST', body: { pin } });
+    $('recCode').textContent = r.code;
+    $('recOut').classList.remove('hidden');
+    $('recPin').value = '';
+    appData.has_recovery = true;
+    renderDashboard();
+  });
+}
+
+// ====== v4: গুদাম ======
+let smType = 'in';
+let smRef = newRef();
+const KIND_LABEL = { feed: '🌾', medicine: '💊', other: '📦' };
+function setSmType(t) {
+  smType = t;
+  document.querySelectorAll('#smTypeBar .pill').forEach((p) => p.classList.toggle('active', p.dataset.mode === t));
+  $('smUseBox').classList.toggle('hidden', t !== 'out');
+  $('smQtyLabel').textContent = t === 'adjust' ? 'কমবেশি (কমলে ঋণাত্মক, যেমন -2)' : 'পরিমাণ';
+  $('smNoteLabel').textContent = t === 'adjust' ? 'সংশোধনের কারণ (আবশ্যক)' : 'নোট';
+}
+function itemUnit(id) { const i = (appData.stock_items || []).find((x) => x.id === id); return i ? i.unit : ''; }
+function itemName(id) { const i = (appData.stock_items || []).find((x) => x.id === id); return i ? i.name : '#' + id; }
+async function submitStockMove() {
+  const qty = parseFloat($('smQty').value);
+  if (!$('smItem').value) return toast('আগে একটি পণ্য যোগ করুন', true);
+  if (!qty) return toast('পরিমাণ লিখুন', true);
+  if (smType === 'out' && !$('smUnit').value) return toast('সেকশন বাছুন', true);
+  await guarded($('smSaveBtn'), async () => {
+    const r = await api('/api/stock/move', { method: 'POST', body: {
+      item_id: parseInt($('smItem').value, 10), move_type: smType, qty, date: $('smDate').value, note: $('smNote').value,
+      unit: smType === 'out' ? $('smUnit').value : undefined,
+      batch_id: smType === 'out' ? parseInt($('smBatch').value, 10) || undefined : undefined, client_ref: smRef,
+    } });
+    toast(r.queued ? 'ফোনে জমা হয়েছে, ইন্টারনেট পেলে পাঠানো হবে' : 'গুদাম হালনাগাদ হয়েছে');
+    $('smQty').value = ''; $('smNote').value = '';
+    smRef = newRef();
+    await loadData();
+  });
+}
+async function createStockItem() {
+  const name = $('siName').value.trim();
+  const unit = $('siUnit').value.trim();
+  if (!name || !unit) return toast('নাম ও একক লিখুন', true);
+  await guarded($('siCreateBtn'), async () => {
+    await api('/api/stock/items', { method: 'POST', body: { name, kind: $('siKind').value, unit, kg_per_unit: parseFloat($('siKg').value) || 0, min_level: parseFloat($('siMin').value) || 0, opening_qty: parseFloat($('siOpen').value) || 0 } });
+    toast('পণ্য যোগ হয়েছে');
+    ['siName', 'siUnit'].forEach((id) => { $(id).value = ''; });
+    await loadData();
+  });
+}
+function renderStock() {
+  const items = appData.stock_items || [];
+  const act = items.filter((i) => i.active);
+  const prev = $('smItem').value;
+  $('smItem').innerHTML = act.map((i) => `<option value="${esc(i.id)}">${KIND_LABEL[i.kind] || ''} ${esc(i.name)} (${fmt(i.current_qty)} ${esc(i.unit)})</option>`).join('') || '<option value="">— আগে পণ্য যোগ করুন —</option>';
+  if (prev && [...$('smItem').options].some((o) => o.value === prev)) $('smItem').value = prev;
+  fillUnitSelect('smUnit');
+  fillBatchSelect('smBatch', $('smUnit').value);
+  $('stockItemCreate').classList.toggle('hidden', currentUser.role === 'staff');
+  $('siKgBox').classList.toggle('hidden', $('siKind').value !== 'feed');
+  const low = items.filter((i) => i.active && i.min_level > 0 && i.current_qty <= i.min_level);
+  $('lowStockBox').classList.toggle('hidden', !low.length);
+  $('lowStockList').innerHTML = low.map((i) => `<div class="list-item"><div><b>${esc(i.name)}</b></div><b style="color:var(--red)">${fmt(i.current_qty)} ${esc(i.unit)} (সীমা ${fmt(i.min_level)})</b></div>`).join('');
+  $('stockItemList').innerHTML = items.map((i) => {
+    const isLow = i.active && i.min_level > 0 && i.current_qty <= i.min_level;
+    return `<div class="list-item"><div><b>${KIND_LABEL[i.kind] || ''} ${esc(i.name)}</b>${i.active ? '' : ' <span class="badge badge-amber">বন্ধ</span>'}<br><small class="muted">${i.kind === 'feed' ? '১ ' + esc(i.unit) + ' = ' + fmt(i.kg_per_unit) + ' কেজি | ' : ''}সতর্কতা: ${fmt(i.min_level)} ${esc(i.unit)}</small></div><b style="font-size:16px; color:${isLow ? 'var(--red)' : 'var(--primary)'}">${fmt(i.current_qty)} ${esc(i.unit)}${isLow ? ' ⚠️' : ''}</b></div>`;
+  }).join('') || '<p class="muted">কোনো পণ্য নেই</p>';
+  const TL = { in: '⬇️ জমা', out: '⬆️ ব্যবহার', adjust: '🛠️ সংশোধন' };
+  $('stockMoveList').innerHTML = (appData.stock_moves || []).slice(0, 40).map((m) => `<div class="list-item"><div><b>${TL[m.move_type]}: ${esc(itemName(m.item_id))} — ${fmt(m.qty)} ${esc(itemUnit(m.item_id))}</b>${m.status === 'void' ? ' <span class="badge badge-red">বাতিল</span>' : ''}<br><small class="muted">${esc(m.date)}${m.unit ? ' | ' + esc(unitName(m.unit)) : ''} | ${esc(userName(m.entered_by))}${m.note ? ' | ' + esc(m.note) : ''}</small></div><div>${currentUser.role === 'admin' && m.status === 'ok' ? `<button class="btn btn-sm btn-outline" data-act="sm-void" data-id="${esc(m.id)}">🚫 বাতিল</button>` : ''}</div></div>`).join('') || '<p class="muted">কোনো এন্ট্রি নেই</p>';
+}
+
+// ====== v4: কর্মী বেতন (মালিক) ======
+let workersData = null;
+let moneyCtx = null; // { kind: 'advance'|'payment'|'payout', id }
+let moneyRef = newRef();
+async function loadWorkers() {
+  if (currentUser.role !== 'admin') return;
+  try { workersData = await api('/api/workers'); renderWorkers(); } catch (e) { toast(e.message, true); }
+}
+async function createWorker() {
+  const name = $('wName').value.trim();
+  if (!name) return toast('নাম লিখুন', true);
+  await guarded($('wCreateBtn'), async () => {
+    await api('/api/workers', { method: 'POST', body: { name, title: $('wTitle').value, phone: $('wPhone').value, unit: $('wUnit').value, monthly_salary: parseFloat($('wSalary').value) || 0 } });
+    toast('কর্মী যোগ হয়েছে');
+    ['wName', 'wTitle', 'wPhone', 'wSalary'].forEach((id) => { $(id).value = ''; });
+    await loadWorkers();
+  });
+}
+async function accrue() {
+  if (!$('accMonth').value) return toast('মাস বাছুন', true);
+  await guarded($('accrueBtn'), async () => {
+    const r = await api('/api/workers/accrue', { method: 'POST', body: { month: $('accMonth').value } });
+    toast(r.added ? `${r.added} জনের বেতন যোগ হয়েছে` : 'এই মাসের বেতন আগেই যোগ করা আছে');
+    await loadWorkers();
+  });
+}
+function renderWorkers() {
+  if (!workersData) return;
+  fillUnitSelect('wUnit', { all: '', allLabel: '— নির্ধারিত নেই —' });
+  const wname = (id) => { const w = workersData.workers.find((x) => x.id === id); return w ? w.name : '#' + id; };
+  $('workerList').innerHTML = workersData.workers.map((w) => `
+    <div class="list-item"><div><b>${esc(w.name)}</b> ${w.active ? '' : '<span class="badge badge-amber">বন্ধ</span>'}<br><small class="muted">${esc(w.title)} | ${esc(w.unit ? unitName(w.unit) : 'সেকশন নেই')} | মাসিক ${fmt(w.monthly_salary)}৳</small><br><b style="color:${w.balance > 0 ? 'var(--red)' : 'var(--green)'}">${w.balance > 0 ? 'বকেয়া বেতন' : w.balance < 0 ? 'অগ্রিম আগাম (কাটা হবে)' : 'বকেয়া নেই'}: ${fmt(Math.abs(w.balance))} ৳</b></div>
+    <div class="actions">${w.active ? `<button class="btn btn-sm btn-amber" data-act="w-adv" data-id="${esc(w.id)}">💸 অগ্রিম</button><button class="btn btn-sm btn-green" data-act="w-pay" data-id="${esc(w.id)}">✅ বেতন দিন</button>` : ''}<button class="btn btn-sm btn-outline" data-act="w-toggle" data-id="${esc(w.id)}">${w.active ? '⛔' : '✅'}</button></div></div>`).join('') || '<p class="muted">কোনো কর্মী নেই</p>';
+  const KL = { accrual: '📅 বেতন বকেয়া', advance: '💸 অগ্রিম', payment: '✅ বেতন দেওয়া' };
+  $('workerLedger').innerHTML = workersData.ledger.slice(0, 60).map((e) => `<div class="list-item"><div><b>${KL[e.kind]}: ${esc(wname(e.worker_id))} — ${fmt(e.amount)} ৳</b>${e.status === 'void' ? ' <span class="badge badge-red">বাতিল</span>' : ''}<br><small class="muted">${esc(e.date)} | মাস ${esc(e.month)}${e.note ? ' | ' + esc(e.note) : ''}</small></div><div>${e.status === 'ok' ? `<button class="btn btn-sm btn-outline" data-act="w-void" data-id="${esc(e.id)}">🚫</button>` : ''}</div></div>`).join('') || '<p class="muted">কোনো এন্ট্রি নেই</p>';
+}
+function openMoney(ctxObj, title, info, amount) {
+  moneyCtx = ctxObj; moneyRef = newRef();
+  $('moneyTitle').textContent = title; $('moneyInfo').textContent = info;
+  $('moneyAmount').value = amount || ''; $('moneyDate').value = todayStr(); $('moneyNote').value = ''; $('moneyErr').textContent = '';
+  $('moneyModal').classList.remove('hidden');
+}
+async function saveMoney() {
+  const amount = parseFloat($('moneyAmount').value) || 0;
+  if (amount <= 0) { $('moneyErr').textContent = 'সঠিক টাকা লিখুন'; return; }
+  const c = moneyCtx;
+  await guarded($('moneySaveBtn'), async () => {
+    try {
+      if (c.kind === 'payout') await api('/api/profit-payouts', { method: 'POST', body: { partner_id: Number(c.id), amount, date: $('moneyDate').value, note: $('moneyNote').value } });
+      else await api('/api/workers/pay', { method: 'POST', body: { worker_id: Number(c.id), kind: c.kind, amount, date: $('moneyDate').value, note: $('moneyNote').value, client_ref: moneyRef } });
+    } catch (e) { $('moneyErr').textContent = e.message; return; }
+    $('moneyModal').classList.add('hidden');
+    toast('সংরক্ষিত হয়েছে');
+    if (c.kind === 'payout') await loadPartners(); else await loadWorkers();
+    loadData();
+  });
+}
+
+// ====== v4: অংশীদার ======
+let psData = null;
+async function loadPartners() {
+  if (currentUser.role !== 'admin') return;
+  const q = new URLSearchParams({ from: $('psFrom').value || todayStr().slice(0, 8) + '01', to: $('psTo').value || todayStr() });
+  try { psData = await api('/api/profit-share?' + q.toString()); renderPartners(); } catch (e) { toast(e.message, true); }
+}
+async function createPartner() {
+  const name = $('pName').value.trim(); const pct = parseFloat($('pPct').value) || 0;
+  if (!name || pct <= 0) return toast('নাম ও শতাংশ দিন', true);
+  await guarded($('pCreateBtn'), async () => {
+    await api('/api/partners', { method: 'POST', body: { name, share_percent: pct } });
+    toast('অংশীদার যোগ হয়েছে');
+    $('pName').value = ''; $('pPct').value = '';
+    await loadPartners();
+  });
+}
+function renderPartners() {
+  if (!psData) return;
+  const d = psData;
+  const pName = (id) => { const p = d.partners.find((x) => x.id === id); return p ? p.name : '#' + id; };
+  $('psSummary').innerHTML = `
+    <table class="rep"><tbody>
+      <tr><td>${esc(d.from)} থেকে ${esc(d.to)} পর্যন্ত নিট লাভ</td><td style="font-weight:700;color:${d.net_period >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(d.net_period)} ৳</td></tr>
+      <tr><td>শুরু থেকে এখন পর্যন্ত মোট নিট লাভ</td><td style="font-weight:700;">${fmt(d.net_alltime)} ৳</td></tr>
+      <tr><td>মালিকের নিজের ভাগ</td><td style="font-weight:700;">${fmt(d.owner_percent)}% (এই সময়ে ${fmt(d.net_period * d.owner_percent / 100)} ৳)</td></tr>
+    </tbody></table>
+    ${d.partners.map((p) => `<div class="list-item"><div><b>${esc(p.name)}</b> — ${fmt(p.share_percent)}% ${p.active ? '' : '<span class="badge badge-amber">বন্ধ</span>'}<br><small class="muted">এই সময়ে ভাগ: ${fmt(p.period_share)}৳ | শুরু থেকে মোট প্রাপ্য: ${fmt(p.alltime_share)}৳ | এ পর্যন্ত দেওয়া: ${fmt(p.paid)}৳</small><br><b style="color:${p.due > 0 ? 'var(--red)' : 'var(--green)'}">এখনও দেওয়া বাকি: ${fmt(p.due)} ৳</b></div>
+      <div class="actions"><button class="btn btn-sm btn-green" data-act="p-pay" data-id="${esc(p.id)}" data-name="${esc(p.name)}">💵 দিন</button><button class="btn btn-sm btn-outline" data-act="p-toggle" data-id="${esc(p.id)}" data-status="${p.active ? '0' : '1'}">${p.active ? '⛔' : '✅'}</button></div></div>`).join('') || '<p class="muted">কোনো অংশীদার নেই</p>'}`;
+  $('payoutList').innerHTML = d.payouts.slice(0, 40).map((x) => `<div class="list-item"><div><b>${esc(pName(x.partner_id))} — ${fmt(x.amount)} ৳</b>${x.status === 'void' ? ' <span class="badge badge-red">বাতিল</span>' : ''}<br><small class="muted">${esc(x.date)}${x.note ? ' | ' + esc(x.note) : ''}</small></div><div>${x.status === 'ok' ? `<button class="btn btn-sm btn-outline" data-act="p-void" data-id="${esc(x.id)}">🚫</button>` : ''}</div></div>`).join('') || '<p class="muted">কোনো বিতরণ নেই</p>';
+}
+
+// ====== v4: ব্যাচ বিশ্লেষণ ======
+async function showBatchAnalysis(id) {
+  await guarded(null, async () => {
+    const a = await api('/api/batch-analysis?id=' + encodeURIComponent(id));
+    const nz = (v, suf = '') => (v === null || v === undefined ? '—' : fmt(v) + suf);
+    const row = (l, v, c, hint) => `<tr><td>${esc(l)}${hint ? `<br><small class="muted">${esc(hint)}</small>` : ''}</td><td style="font-weight:700;${c ? 'color:' + c + ';' : ''}">${v}</td></tr>`;
+    $('batchAnalysis').innerHTML = `
+      <p style="margin:0 0 8px;"><b>${esc(a.batch.name)}</b> (${esc(unitName(a.batch.unit))}) — ${fmt(a.days)} দিন${a.batch.status === 'open' ? ' (চলমান)' : ' (শেষ)'}</p>
+      <table class="rep"><tbody>
+        ${row('মোট বিক্রি', fmt(a.income) + ' ৳', 'var(--green)')}
+        ${row('মোট খরচ', fmt(a.expense) + ' ৳', 'var(--red)')}
+        ${row('নিট লাভ / ক্ষতি', fmt(a.net) + ' ৳', a.net >= 0 ? 'var(--green)' : 'var(--red)')}
+        ${row('বিক্রি হয়েছে', `${fmt(a.sold_qty)} টি / ${fmt(a.sold_kg)} কেজি`)}
+        ${row('প্রতি কেজিতে খরচ', nz(a.cost_per_kg, ' ৳'), '', 'মোট খরচ ÷ বিক্রিত কেজি')}
+        ${row('প্রতি কেজিতে লাভ', nz(a.profit_per_kg, ' ৳'))}
+        ${row('প্রতি পিসে লাভ', nz(a.profit_per_piece, ' ৳'))}
+        ${row('খাদ্য ব্যবহার', a.feed_kg ? `${fmt(a.feed_kg)} কেজি (${esc(a.feed_source)} থেকে)` : '—')}
+        ${row('FCR (খাদ্য ÷ বিক্রিত ওজন)', nz(a.fcr), a.fcr && a.fcr > 2.5 ? 'var(--red)' : '', 'যত কম তত ভালো। ফিড দেওয়ার সময় গুদাম থেকে "ব্যবহার" এন্ট্রি দিন।')}
+        ${row('মৃত্যু', `${fmt(a.dead)} টি${a.mortality_pct === null ? '' : ' (' + a.mortality_pct + '%)'}`, 'var(--red)')}
+        ${row('মৃত্যুজনিত আনুমানিক ক্ষতি', fmt(a.loss) + ' ৳', 'var(--red)', 'নগদ নয়, শুধু আনুমানিক')}
+        ${row('অবকাঠামো (CapEx)', fmt(a.capex) + ' ৳', 'var(--blue)', 'লাভ-ক্ষতির বাইরে')}
+      </tbody></table>
+      <p class="muted">⚠️ শুধু যেসব এন্ট্রিতে এই ব্যাচ বাছা হয়েছে সেগুলোই ধরা হয়েছে। ব্যাচ বাছতে ভুলে গেলে হিসাব কম আসবে।</p>`;
+    $('batchAnalysisCard').classList.remove('hidden');
+    $('batchAnalysisCard').scrollIntoView({ behavior: 'smooth' });
+  });
+}
+
 // ====== CSV ======
 async function exportCSV() {
   await guarded($('exportBtn'), async () => {
@@ -1155,6 +1369,23 @@ function bind() {
   $('createStaffBtn').addEventListener('click', createStaff);
   $('exportBtn').addEventListener('click', exportCSV);
 
+  // v4
+  $('forgotLink').addEventListener('click', (e) => { e.preventDefault(); $('recErr').textContent = ''; $('recPhone').value = $('loginPhone').value; $('recoverModal').classList.remove('hidden'); });
+  $('recCancelBtn').addEventListener('click', () => $('recoverModal').classList.add('hidden'));
+  $('recSubmitBtn').addEventListener('click', doRecover);
+  $('recGenBtn').addEventListener('click', genRecovery);
+  $('smTypeBar').addEventListener('click', (e) => { const b = e.target.closest('.pill'); if (b) setSmType(b.dataset.mode); });
+  $('smUnit').addEventListener('change', () => fillBatchSelect('smBatch', $('smUnit').value));
+  $('smSaveBtn').addEventListener('click', submitStockMove);
+  $('siCreateBtn').addEventListener('click', createStockItem);
+  $('siKind').addEventListener('change', () => $('siKgBox').classList.toggle('hidden', $('siKind').value !== 'feed'));
+  $('wCreateBtn').addEventListener('click', createWorker);
+  $('accrueBtn').addEventListener('click', accrue);
+  $('moneySaveBtn').addEventListener('click', saveMoney);
+  $('moneyCancelBtn').addEventListener('click', () => $('moneyModal').classList.add('hidden'));
+  $('pCreateBtn').addEventListener('click', createPartner);
+  $('psRunBtn').addEventListener('click', loadPartners);
+
   // v3
   ['txUnit', 'mortUnit', 'dailyUnit', 'repUnit'].forEach((id) => $(id).addEventListener('change', refreshBatchSelects));
   $('submitDailyBtn').addEventListener('click', submitDaily);
@@ -1187,6 +1418,19 @@ function bind() {
     else if (act === 'toggle-user') toggleUser(id, status);
     else if (act === 'reset-pin') resetUserPin(id);
     else if (act === 'correct') startCorrection(id);
+    else if (act === 'goto-security') switchTab('audit');
+    else if (act === 'batch-analysis') showBatchAnalysis(id);
+    else if (act === 'sm-void') { if (confirm('এই গুদাম এন্ট্রি বাতিল করবেন?')) guarded(null, async () => { await api('/api/stock/void', { method: 'POST', body: { id: Number(id) } }); await loadData(); }); }
+    else if (act === 'w-adv' || act === 'w-pay') {
+      const w = workersData.workers.find((x) => String(x.id) === String(id));
+      if (act === 'w-adv') openMoney({ kind: 'advance', id }, '💸 অগ্রিম দিন', `${w.name} — এখন বকেয়া ${fmt(w.balance)} ৳`, 0);
+      else openMoney({ kind: 'payment', id }, '✅ বেতন দিন', `${w.name} — বকেয়া বেতন ${fmt(w.balance)} ৳`, w.balance > 0 ? w.balance : 0);
+    }
+    else if (act === 'w-toggle') { const w = workersData.workers.find((x) => String(x.id) === String(id)); guarded(null, async () => { await api('/api/workers/update', { method: 'POST', body: { id: Number(id), monthly_salary: w.monthly_salary, active: !w.active } }); await loadWorkers(); }); }
+    else if (act === 'w-void') { if (confirm('এই এন্ট্রি বাতিল করবেন? (খরচের এন্ট্রিও বাতিল হবে)')) guarded(null, async () => { await api('/api/workers/void', { method: 'POST', body: { id: Number(id) } }); await loadWorkers(); loadData(); }); }
+    else if (act === 'p-pay') { const p = psData.partners.find((x) => String(x.id) === String(id)); openMoney({ kind: 'payout', id }, '💵 লাভের ভাগ দিন', `${p.name} — এখনও বাকি ${fmt(p.due)} ৳`, p.due > 0 ? p.due : 0); }
+    else if (act === 'p-toggle') guarded(null, async () => { await api('/api/partners/status', { method: 'POST', body: { id: Number(id), active: status === '1' } }); await loadPartners(); });
+    else if (act === 'p-void') { if (confirm('এই বিতরণ বাতিল করবেন?')) guarded(null, async () => { await api('/api/profit-payouts/void', { method: 'POST', body: { id: Number(id) } }); await loadPartners(); loadData(); }); }
     else if (act === 'pay') openPay(id);
     else if (act === 'pay-verify') payAction(id, 'verify');
     else if (act === 'pay-approve') payAction(id, 'approve');
@@ -1209,6 +1453,10 @@ function boot() {
   $('txDate').value = todayStr();
   $('mortDate').value = todayStr();
   $('dailyDate').value = todayStr();
+  $('smDate').value = todayStr();
+  $('accMonth').value = todayStr().slice(0, 7);
+  $('psFrom').value = todayStr().slice(0, 8) + '01';
+  $('psTo').value = todayStr();
   $('remDue').value = todayStr();
   $('batchStart').value = todayStr();
   setRange('month');

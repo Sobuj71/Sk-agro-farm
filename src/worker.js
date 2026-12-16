@@ -329,6 +329,9 @@ async function bootstrap(env, ctx) {
     ["sumTx", `SELECT unit, type, SUM(total_amount) AS total, SUM(paid_amount) AS paid, SUM(due_amount) AS due FROM transactions WHERE status = 'approved'${own} GROUP BY unit, type`, a],
     ["sumLoss", `SELECT unit, SUM(estimated_loss) AS loss FROM mortality_logs WHERE status = 'approved' AND event_type = 'death'${own} GROUP BY unit`, a],
     ["investments", isAdmin ? "SELECT * FROM investments ORDER BY id DESC LIMIT 200" : "SELECT 1 WHERE 0", []],
+    ["stockItems", "SELECT id, name, kind, unit, kg_per_unit, min_level, current_qty, active FROM stock_items ORDER BY active DESC, name", []],
+    ["stockMoves", `SELECT m.id, m.item_id, m.date, m.move_type, m.qty, m.unit, m.batch_id, m.note, m.entered_by, m.status FROM stock_moves m${isStaff ? " WHERE m.entered_by = ?" : ""} ORDER BY m.id DESC LIMIT 100`, a],
+    ["recov", isAdmin ? "SELECT user_id FROM recovery_codes WHERE user_id = ?" : "SELECT 1 WHERE 0", isAdmin ? [u.id] : []],
     ["invSum", isAdmin ? "SELECT entry_type, SUM(amount) AS total FROM investments GROUP BY entry_type" : "SELECT 1 WHERE 0", []],
     ["batches", "SELECT id, unit, name, start_date, end_date, status, initial_qty, note FROM batches ORDER BY status ASC, id DESC LIMIT 200", []],
     ["dues", `SELECT id, date, unit, type, category, total_amount, paid_amount, due_amount, party_name, entered_by FROM transactions WHERE status = 'approved' AND due_amount > 0${own} ORDER BY date LIMIT 500`, a],
@@ -382,6 +385,7 @@ async function bootstrap(env, ctx) {
     summary: { byUnit }, wallets, categories: cats,
     batches: r.batches, dues: r.dues, payments: r.payments, daily_logs: r.dailyLogs,
     reminders: r.reminders, closings: r.closings,
+    stock_items: r.stockItems, stock_moves: r.stockMoves, has_recovery: isAdmin ? r.recov.length > 0 : undefined,
     server_date: new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10),
   };
 }
@@ -997,15 +1001,430 @@ async function backup(env, ctx) {
     cash_closings: await q("SELECT * FROM cash_closings"),
     daily_logs: await q("SELECT * FROM daily_logs"),
     reminders: await q("SELECT * FROM reminders"),
+    stock_items: await q("SELECT * FROM stock_items"),
+    stock_moves: await q("SELECT * FROM stock_moves"),
+    workers: await q("SELECT * FROM workers"),
+    worker_ledger: await q("SELECT * FROM worker_ledger"),
+    partners: await q("SELECT * FROM partners"),
+    profit_payouts: await q("SELECT * FROM profit_payouts"),
     audit_logs: await q("SELECT * FROM audit_logs"),
   };
   return data;
+}
+
+// ======================= v4: পিন পুনরুদ্ধার, গুদাম, বেতন, অংশীদার, ব্যাচ বিশ্লেষণ =======================
+
+// ---------- পিন পুনরুদ্ধার কোড (মালিকের জন্য) ----------
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function newRecoveryCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const chars = [...bytes].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]);
+  return [0, 4, 8, 12].map((i) => chars.slice(i, i + 4).join("")).join("-");
+}
+const normCode = (c) => String(c ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+async function generateRecoveryCode(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const row = await env.DB.prepare("SELECT pin_hash FROM users WHERE id = ?").bind(ctx.user.id).first();
+  if (!row?.pin_hash || !(await verifyPin(String(b.pin ?? ""), row.pin_hash))) throw bad("বর্তমান পিন সঠিক নয়");
+  const code = newRecoveryCode();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO recovery_codes (user_id, code_hash) VALUES (?1, ?2) ON CONFLICT(user_id) DO UPDATE SET code_hash = ?2, created_at = CURRENT_TIMESTAMP"
+    ).bind(ctx.user.id, await sha256Hex(normCode(code))),
+    auditStmt(env, ctx.user.id, "RECOVERY_CODE", "users", ctx.user.id, "পুনরুদ্ধার কোড তৈরি"),
+  ]);
+  return { code };
+}
+
+async function recoverPin(env, request) {
+  const b = await readJson(request);
+  const phone = String(b.phone ?? "").trim();
+  const code = normCode(b.code);
+  const newPin = checkNewPin(b.new_pin);
+  const fail = () => new HttpError(401, "মোবাইল নম্বর বা পুনরুদ্ধার কোড সঠিক নয়");
+  if (!/^\d{6,15}$/.test(phone) || code.length !== 16) throw fail();
+  const key = "rec:" + phone;
+  const now = Date.now();
+  const att = await env.DB.prepare("SELECT fails, locked_until FROM login_attempts WHERE phone = ?").bind(key).first();
+  if (att && att.locked_until > now) throw new HttpError(429, `অনেকবার ভুল হয়েছে। ${Math.ceil((att.locked_until - now) / 60000)} মিনিট পরে চেষ্টা করুন`);
+  const user = await env.DB.prepare("SELECT u.id, u.role FROM users u WHERE u.phone = ? AND u.status = 'active'").bind(phone).first();
+  const rc = user ? await env.DB.prepare("SELECT code_hash FROM recovery_codes WHERE user_id = ?").bind(user.id).first() : null;
+  const hash = await sha256Hex(code);
+  const ok = !!rc && user.role === "admin" && safeEq(hash, rc.code_hash);
+  if (!ok) {
+    const fails = (att?.fails || 0) + 1;
+    const locked = fails >= MAX_FAILS ? now + LOCK_MS : 0;
+    await env.DB.prepare(
+      "INSERT INTO login_attempts (phone, fails, locked_until) VALUES (?1, ?2, ?3) ON CONFLICT(phone) DO UPDATE SET fails = ?2, locked_until = ?3"
+    ).bind(key, locked ? 0 : fails, locked).run();
+    throw fail();
+  }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET pin_hash = ?, pin = '', must_change_pin = 0 WHERE id = ?").bind(await hashPin(newPin), user.id),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM recovery_codes WHERE user_id = ?").bind(user.id), // এককালীন কোড
+    env.DB.prepare("DELETE FROM login_attempts WHERE phone IN (?, ?)").bind(key, phone),
+    auditStmt(env, user.id, "RECOVER_PIN", "users", user.id, "পুনরুদ্ধার কোড দিয়ে পিন রিসেট"),
+  ]);
+  return { success: true };
+}
+
+// ---------- গুদাম স্টক (ফিড / ওষুধ) ----------
+const ITEM_KINDS = ["feed", "medicine", "other"];
+const round3 = (n) => Math.round(n * 1000) / 1000;
+
+async function createStockItem(env, ctx, request) {
+  requireRole(ctx, "admin", "manager");
+  const b = await readJson(request);
+  const name = text(b.name, 60, "পণ্যের নাম", true);
+  const kind = String(b.kind ?? "feed");
+  if (!ITEM_KINDS.includes(kind)) throw bad("ধরন সঠিক নয়");
+  const unit = text(b.unit, 12, "একক", true);
+  const kg = numIn(b.kg_per_unit ?? 1, "প্রতি এককে কেজি", { max: 100000 });
+  if (kind === "feed" && kg <= 0) throw bad("ফিডের ক্ষেত্রে প্রতি এককে কত কেজি তা লিখুন (কেজি হলে ১)");
+  const minLevel = numIn(b.min_level ?? 0, "সতর্কতার সীমা", { max: 1e9 });
+  const open = round3(numIn(b.opening_qty ?? 0, "শুরুর পরিমাণ", { max: 1e9 }));
+  const dup = await env.DB.prepare("SELECT id FROM stock_items WHERE name = ?").bind(name).first();
+  if (dup) throw new HttpError(409, "এই নামের পণ্য আগে থেকেই আছে");
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO stock_items (name, kind, unit, kg_per_unit, min_level, current_qty) VALUES (?, ?, ?, ?, ?, ?)").bind(name, kind, unit, kg || 1, minLevel, open),
+    auditLastStmt(env, ctx.user.id, "CREATE", "stock_items", `${name} (${kind}) শুরু ${open} ${unit}`),
+  ]);
+  return { success: true };
+}
+
+async function updateStockItem(env, ctx, request) {
+  requireRole(ctx, "admin", "manager");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const it = await env.DB.prepare("SELECT id, name FROM stock_items WHERE id = ?").bind(id).first();
+  if (!it) throw new HttpError(404, "পণ্য পাওয়া যায়নি");
+  const minLevel = numIn(b.min_level ?? 0, "সতর্কতার সীমা", { max: 1e9 });
+  const active = b.active === false || b.active === 0 ? 0 : 1;
+  await env.DB.batch([
+    env.DB.prepare("UPDATE stock_items SET min_level = ?, active = ? WHERE id = ?").bind(minLevel, active, id),
+    auditStmt(env, ctx.user.id, "UPDATE", "stock_items", id, `${it.name}: সীমা ${minLevel}, ${active ? "চালু" : "বন্ধ"}`),
+  ]);
+  return { success: true };
+}
+
+async function stockMove(env, ctx, request) {
+  const { user } = ctx;
+  const b = await readJson(request);
+  if (!isDate(b.date) || b.date > maxDate()) throw bad("তারিখ সঠিক নয়");
+  const id = intId(b.item_id, "পণ্য");
+  const it = await env.DB.prepare("SELECT id, name, unit, current_qty, active FROM stock_items WHERE id = ?").bind(id).first();
+  if (!it || it.active !== 1) throw bad("পণ্য সঠিক নয়");
+  const type = String(b.move_type ?? "");
+  if (!["in", "out", "adjust"].includes(type)) throw bad("ধরন সঠিক নয়");
+  if (type === "adjust" && user.role !== "admin") throw new HttpError(403, "গুদাম সংশোধন শুধু মালিক করতে পারবেন");
+  const note = text(b.note, 300, "নোট");
+  if (type === "adjust" && !note) throw bad("সংশোধনের কারণ লিখুন");
+  let qty = round3(numIn(b.qty, "পরিমাণ", { min: type === "adjust" ? -1e9 : 0, max: 1e9 }));
+  if (type === "adjust" ? qty === 0 : qty <= 0) throw bad("সঠিক পরিমাণ লিখুন");
+  let unit = "";
+  let batchId = null;
+  if (type === "out") {
+    if (!b.unit) throw bad("কোন সেকশনে ব্যবহার হলো তা বাছুন");
+  }
+  if (b.unit) {
+    unit = (await getUnit(env, user, b.unit)).unit_key;
+    batchId = await checkBatch(env, b.batch_id, unit);
+  }
+  const clientRef = b.client_ref ? text(b.client_ref, 64, "রেফারেন্স") : null;
+  if (clientRef) {
+    const dup = await env.DB.prepare("SELECT id FROM stock_moves WHERE entered_by = ? AND client_ref = ?").bind(user.id, clientRef).first();
+    if (dup) return { success: true, id: dup.id, duplicate: true };
+  }
+  const delta = type === "out" ? -qty : qty;
+  if (it.current_qty + delta < -1e-9) throw new HttpError(409, `গুদামে যথেষ্ট নেই (আছে ${it.current_qty} ${it.unit})`);
+  const res = await env.DB.batch([
+    env.DB.prepare("INSERT INTO stock_moves (item_id, date, move_type, qty, unit, batch_id, note, client_ref, entered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, b.date, type, qty, unit, batchId, note, clientRef, user.id),
+    env.DB.prepare("UPDATE stock_items SET current_qty = ROUND(current_qty + ?1, 3) WHERE id = ?2 AND current_qty + ?1 >= -0.000001").bind(delta, id),
+    auditStmt(env, user.id, "STOCK_" + type.toUpperCase(), "stock_items", id, `${it.name}: ${delta > 0 ? "+" : ""}${delta} ${it.unit}${unit ? " (" + unit + ")" : ""}`),
+  ]);
+  return { success: true, id: res[0].meta.last_row_id };
+}
+
+async function voidStockMove(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const m = await env.DB.prepare(
+    "SELECT m.id, m.item_id, m.move_type, m.qty, m.status, i.name, i.unit, i.current_qty FROM stock_moves m JOIN stock_items i ON i.id = m.item_id WHERE m.id = ?"
+  ).bind(id).first();
+  if (!m) throw new HttpError(404, "এন্ট্রি পাওয়া যায়নি");
+  if (m.status !== "ok") throw new HttpError(409, "এন্ট্রি আগেই বাতিল");
+  const delta = m.move_type === "out" ? -m.qty : m.qty;
+  const back = -delta;
+  if (m.current_qty + back < -1e-9) throw new HttpError(409, "বাতিল করলে গুদাম ঋণাত্মক হবে");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE stock_moves SET status = 'void' WHERE id = ?").bind(id),
+    env.DB.prepare("UPDATE stock_items SET current_qty = ROUND(current_qty + ?1, 3) WHERE id = ?2").bind(back, m.item_id),
+    auditStmt(env, ctx.user.id, "STOCK_VOID", "stock_moves", id, `${m.name}: ${back > 0 ? "+" : ""}${back} ${m.unit}`),
+  ]);
+  return { success: true };
+}
+
+// ---------- কর্মী (লেবার) বেতন ও অগ্রিম — মালিক ----------
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const balanceSql =
+  `COALESCE((SELECT SUM(CASE kind WHEN 'accrual' THEN amount ELSE -amount END) FROM worker_ledger WHERE worker_id = w.id AND status = 'ok'), 0)`;
+
+async function workersList(env, ctx) {
+  requireRole(ctx, "admin");
+  const [w, l] = await env.DB.batch([
+    env.DB.prepare(`SELECT w.id, w.name, w.phone, w.title, w.unit, w.monthly_salary, w.active, ${balanceSql} AS balance FROM workers w ORDER BY w.active DESC, w.id`),
+    env.DB.prepare("SELECT id, worker_id, date, kind, month, amount, note, status FROM worker_ledger ORDER BY id DESC LIMIT 200"),
+  ]);
+  return { workers: w.results, ledger: l.results };
+}
+
+async function createWorker(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const name = text(b.name, 60, "নাম", true);
+  const phone = text(b.phone, 20, "মোবাইল");
+  const title = text(b.title, 40, "কাজ/পদবি");
+  const salary = round2(numIn(b.monthly_salary, "মাসিক বেতন", { max: 1e7 }));
+  let unit = String(b.unit ?? "");
+  if (unit) unit = (await getUnit(env, ctx.user, unit)).unit_key;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO workers (name, phone, title, unit, monthly_salary) VALUES (?, ?, ?, ?, ?)").bind(name, phone, title, unit, salary),
+    auditLastStmt(env, ctx.user.id, "CREATE", "workers", `${name}: বেতন ${salary}`),
+  ]);
+  return { success: true };
+}
+
+async function updateWorker(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const w = await env.DB.prepare("SELECT id, name FROM workers WHERE id = ?").bind(id).first();
+  if (!w) throw new HttpError(404, "কর্মী পাওয়া যায়নি");
+  const salary = round2(numIn(b.monthly_salary, "মাসিক বেতন", { max: 1e7 }));
+  const active = b.active === false || b.active === 0 ? 0 : 1;
+  await env.DB.batch([
+    env.DB.prepare("UPDATE workers SET monthly_salary = ?, active = ? WHERE id = ?").bind(salary, active, id),
+    auditStmt(env, ctx.user.id, "UPDATE", "workers", id, `${w.name}: বেতন ${salary}, ${active ? "চালু" : "বন্ধ"}`),
+  ]);
+  return { success: true };
+}
+
+async function accrueSalaries(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const month = String(b.month ?? "");
+  if (!MONTH_RE.test(month)) throw bad("মাস সঠিক নয়");
+  const today = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+  if (month > today.slice(0, 7)) throw bad("ভবিষ্যতের মাসের বেতন যোগ করা যাবে না");
+  const r = await env.DB.prepare(
+    `INSERT INTO worker_ledger (worker_id, date, kind, month, amount, note, entered_by)
+     SELECT id, ?1, 'accrual', ?2, monthly_salary, 'মাসিক বেতন', ?3 FROM workers
+     WHERE active = 1 AND monthly_salary > 0
+       AND NOT EXISTS (SELECT 1 FROM worker_ledger l WHERE l.worker_id = workers.id AND l.month = ?2 AND l.kind = 'accrual' AND l.status = 'ok')`
+  ).bind(today, month, ctx.user.id).run();
+  await auditStmt(env, ctx.user.id, "ACCRUE", "worker_ledger", 0, `${month}: ${r.meta.changes} জনের বেতন যোগ`).run();
+  return { success: true, added: r.meta.changes };
+}
+
+// অগ্রিম / বেতন পরিশোধ: এক সাথে ব্যয় (Expense) এন্ট্রি হয়ে ক্যাশ ও লাভ-ক্ষতিতে ধরা পড়ে
+async function workerPay(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const { user } = ctx;
+  const b = await readJson(request);
+  const id = intId(b.worker_id, "কর্মী");
+  const kind = String(b.kind ?? "");
+  if (!["advance", "payment"].includes(kind)) throw bad("ধরন সঠিক নয়");
+  if (!isDate(b.date) || b.date > maxDate()) throw bad("তারিখ সঠিক নয়");
+  const w = await env.DB.prepare(`SELECT w.id, w.name, w.unit, w.active, ${balanceSql} AS balance FROM workers w WHERE w.id = ?`).bind(id).first();
+  if (!w || !w.active) throw bad("কর্মী সঠিক নয়");
+  const clientRef = b.client_ref ? text(b.client_ref, 64, "রেফারেন্স") : null;
+  if (clientRef) {
+    const dup = await env.DB.prepare("SELECT id FROM transactions WHERE entered_by = ? AND client_ref = ?").bind(user.id, clientRef).first();
+    if (dup) return { success: true, duplicate: true };
+  }
+  const amount = round2(numIn(b.amount, "টাকা", { min: 0.01, max: 1e8 }));
+  if (kind === "payment" && amount > round2(w.balance) + 0.001) throw bad(`বকেয়া বেতন ${fmtNum(w.balance)} ৳ — এর বেশি দেওয়া যাবে না (বাড়তি দিলে অগ্রিম হিসেবে দিন)`);
+  const unitKey = (await getUnit(env, user, b.unit || w.unit)).unit_key;
+  const month = MONTH_RE.test(String(b.month ?? "")) ? b.month : b.date.slice(0, 7);
+  const note = text(b.note, 300, "নোট");
+  const category = kind === "advance" ? "কর্মীর অগ্রিম বেতন" : "কর্মী বেতন ও লেবার";
+  const p = {
+    date: b.date, unit: unitKey, type: "expense", category, mode: "lump", qty: 0, weight: 0, rate: 0, total: amount, paid: amount, due: 0,
+    party: w.name, note: note || (kind === "advance" ? "অগ্রিম" : `${month} মাসের বেতন`), gps: "", photo: "", clientRef, effect: "", batchId: null,
+  };
+  await env.DB.batch([
+    insertTxStmt(env, user, p, roleStatus(user)),
+    env.DB.prepare("INSERT INTO worker_ledger (worker_id, date, kind, month, amount, tx_id, note, entered_by) VALUES (?, ?, ?, ?, ?, last_insert_rowid(), ?, ?)")
+      .bind(id, b.date, kind, month, amount, note, user.id),
+    auditLastStmt(env, user.id, "CREATE", "worker_ledger", `${w.name}: ${kind} ${amount} BDT`),
+  ]);
+  return { success: true };
+}
+const fmtNum = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+
+async function voidWorkerEntry(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const e = await env.DB.prepare("SELECT id, kind, status, tx_id, amount, worker_id FROM worker_ledger WHERE id = ?").bind(id).first();
+  if (!e) throw new HttpError(404, "এন্ট্রি পাওয়া যায়নি");
+  if (e.status !== "ok") throw new HttpError(409, "এন্ট্রি আগেই বাতিল");
+  const stmts = [env.DB.prepare("UPDATE worker_ledger SET status = 'void' WHERE id = ?").bind(id)];
+  if (e.tx_id) stmts.push(env.DB.prepare("UPDATE transactions SET status = 'void' WHERE id = ? AND status != 'void'").bind(e.tx_id));
+  stmts.push(auditStmt(env, ctx.user.id, "VOID", "worker_ledger", id, `${e.kind} ${e.amount} BDT`));
+  await env.DB.batch(stmts);
+  return { success: true };
+}
+
+// ---------- অংশীদার ও লাভের ভাগ — মালিক ----------
+async function partnerShare(env, ctx, url) {
+  requireRole(ctx, "admin");
+  const today = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+  const from = url.searchParams.get("from") || today.slice(0, 8) + "01";
+  const to = url.searchParams.get("to") || today;
+  if (!isDate(from) || !isDate(to) || from > to) throw bad("তারিখের সীমা সঠিক নয়");
+  const [per, all, ps, pay] = await env.DB.batch([
+    env.DB.prepare("SELECT type, COALESCE(SUM(total_amount),0) AS t FROM transactions WHERE status = 'approved' AND type IN ('income','expense') AND date BETWEEN ? AND ? GROUP BY type").bind(from, to),
+    env.DB.prepare("SELECT type, COALESCE(SUM(total_amount),0) AS t FROM transactions WHERE status = 'approved' AND type IN ('income','expense') GROUP BY type"),
+    env.DB.prepare("SELECT id, name, share_percent, active FROM partners ORDER BY active DESC, id"),
+    env.DB.prepare("SELECT id, partner_id, date, amount, note, status FROM profit_payouts ORDER BY id DESC LIMIT 200"),
+  ]);
+  const net = (rows) => rows.reduce((s, r) => s + (r.type === "income" ? r.t : -r.t), 0);
+  const netPeriod = round2(net(per.results));
+  const netAll = round2(net(all.results));
+  const paidBy = {};
+  for (const p of pay.results) if (p.status === "ok") paidBy[p.partner_id] = (paidBy[p.partner_id] || 0) + p.amount;
+  const partners = ps.results.map((p) => ({
+    ...p,
+    period_share: round2((netPeriod * p.share_percent) / 100),
+    alltime_share: round2((netAll * p.share_percent) / 100),
+    paid: round2(paidBy[p.id] || 0),
+    due: round2((netAll * p.share_percent) / 100 - (paidBy[p.id] || 0)),
+  }));
+  const used = ps.results.filter((p) => p.active).reduce((s, p) => s + p.share_percent, 0);
+  return { from, to, net_period: netPeriod, net_alltime: netAll, owner_percent: round2(100 - used), partners, payouts: pay.results };
+}
+
+async function createPartner(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const name = text(b.name, 80, "অংশীদারের নাম", true);
+  const pct = round2(numIn(b.share_percent, "লাভের শতাংশ", { min: 0.01, max: 100 }));
+  const used = (await env.DB.prepare("SELECT COALESCE(SUM(share_percent),0) AS s FROM partners WHERE active = 1").first()).s;
+  if (used + pct > 100.0001) throw bad(`মোট শতাংশ ১০০ ছাড়াতে পারবে না (এখন ${used}% বরাদ্দ)`);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO partners (name, share_percent) VALUES (?, ?)").bind(name, pct),
+    auditLastStmt(env, ctx.user.id, "CREATE", "partners", `${name}: ${pct}%`),
+  ]);
+  return { success: true };
+}
+
+async function setPartnerActive(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const p = await env.DB.prepare("SELECT id, name, share_percent FROM partners WHERE id = ?").bind(id).first();
+  if (!p) throw new HttpError(404, "অংশীদার পাওয়া যায়নি");
+  const active = b.active === false || b.active === 0 ? 0 : 1;
+  if (active) {
+    const used = (await env.DB.prepare("SELECT COALESCE(SUM(share_percent),0) AS s FROM partners WHERE active = 1 AND id != ?").bind(id).first()).s;
+    if (used + p.share_percent > 100.0001) throw bad("চালু করলে মোট শতাংশ ১০০ ছাড়াবে");
+  }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE partners SET active = ? WHERE id = ?").bind(active, id),
+    auditStmt(env, ctx.user.id, "UPDATE", "partners", id, `${p.name}: ${active ? "চালু" : "বন্ধ"}`),
+  ]);
+  return { success: true };
+}
+
+async function payPartner(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.partner_id, "অংশীদার");
+  if (!isDate(b.date) || b.date > maxDate()) throw bad("তারিখ সঠিক নয়");
+  const p = await env.DB.prepare("SELECT id, name FROM partners WHERE id = ?").bind(id).first();
+  if (!p) throw new HttpError(404, "অংশীদার পাওয়া যায়নি");
+  const amount = round2(numIn(b.amount, "টাকা", { min: 0.01, max: 1e9 }));
+  const note = text(b.note, 300, "নোট");
+  // লাভ বিতরণ = মূলধন থেকে উত্তোলন (withdraw) হিসেবে ক্যাশে ধরা পড়ে
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO investments (date, unit, investor_name, entry_type, amount, purpose, note) VALUES (?, 'all', ?, 'withdraw', ?, 'লাভের ভাগ বিতরণ', ?)").bind(b.date, p.name, amount, note),
+    env.DB.prepare("INSERT INTO profit_payouts (partner_id, date, amount, note, invest_id, created_by) VALUES (?, ?, ?, ?, last_insert_rowid(), ?)").bind(id, b.date, amount, note, ctx.user.id),
+    auditLastStmt(env, ctx.user.id, "CREATE", "profit_payouts", `${p.name}: ${amount} BDT`),
+  ]);
+  return { success: true };
+}
+
+async function voidPayout(env, ctx, request) {
+  requireRole(ctx, "admin");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const r = await env.DB.prepare("SELECT po.id, po.amount, po.status, po.date, p.name FROM profit_payouts po JOIN partners p ON p.id = po.partner_id WHERE po.id = ?").bind(id).first();
+  if (!r) throw new HttpError(404, "এন্ট্রি পাওয়া যায়নি");
+  if (r.status !== "ok") throw new HttpError(409, "এন্ট্রি আগেই বাতিল");
+  const today = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE profit_payouts SET status = 'void' WHERE id = ?").bind(id),
+    env.DB.prepare("INSERT INTO investments (date, unit, investor_name, entry_type, amount, purpose, note) VALUES (?, 'all', ?, 'invest', ?, 'লাভ বিতরণ বাতিল (ফেরত)', ?)").bind(today, r.name, r.amount, `বিতরণ #${id} বাতিল`),
+    auditStmt(env, ctx.user.id, "VOID", "profit_payouts", id, `${r.name}: ${r.amount} BDT`),
+  ]);
+  return { success: true };
+}
+
+// ---------- ব্যাচ বিশ্লেষণ: লাভ-ক্ষতি, FCR, মৃত্যুহার ----------
+async function batchAnalysis(env, ctx, url) {
+  requireRole(ctx, "admin", "manager");
+  const id = intId(url.searchParams.get("id"), "ব্যাচ");
+  const b = await env.DB.prepare("SELECT id, unit, name, start_date, end_date, status, initial_qty FROM batches WHERE id = ?").bind(id).first();
+  if (!b) throw new HttpError(404, "ব্যাচ পাওয়া যায়নি");
+  assertUnitAccess(ctx.user, b.unit);
+  const [tx, sold, mort, feedStock, feedLog] = await env.DB.batch([
+    env.DB.prepare("SELECT type, COALESCE(SUM(total_amount),0) AS t FROM transactions WHERE status = 'approved' AND batch_id = ? GROUP BY type").bind(id),
+    env.DB.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN stock_effect = 'out' THEN qty END),0) AS sold_qty,
+              COALESCE(SUM(CASE WHEN unit_mode IN ('weight','dual') THEN weight_kg END),0) AS sold_kg
+       FROM transactions WHERE status = 'approved' AND batch_id = ? AND type = 'income'`
+    ).bind(id),
+    env.DB.prepare("SELECT COALESCE(SUM(count),0) AS dead, COALESCE(SUM(estimated_loss),0) AS loss FROM mortality_logs WHERE status = 'approved' AND batch_id = ? AND event_type = 'death'").bind(id),
+    env.DB.prepare(
+      `SELECT COALESCE(SUM(m.qty * i.kg_per_unit),0) AS kg FROM stock_moves m JOIN stock_items i ON i.id = m.item_id
+       WHERE m.status = 'ok' AND m.move_type = 'out' AND i.kind = 'feed' AND m.batch_id = ?`
+    ).bind(id),
+    env.DB.prepare("SELECT COALESCE(SUM(value),0) AS kg FROM daily_logs WHERE batch_id = ? AND log_type = 'feed_used'").bind(id),
+  ]);
+  const t = { income: 0, expense: 0, capex: 0 };
+  for (const r of tx.results) t[r.type] = r.t;
+  const soldQty = sold.results[0].sold_qty;
+  const soldKg = round2(sold.results[0].sold_kg);
+  const dead = mort.results[0].dead;
+  const feedKg = round2(feedStock.results[0].kg > 0 ? feedStock.results[0].kg : feedLog.results[0].kg);
+  const feedSource = feedStock.results[0].kg > 0 ? "গুদাম" : feedLog.results[0].kg > 0 ? "দৈনিক লগ" : "";
+  const today = new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+  const days = Math.max(0, Math.round((Date.parse(b.end_date || today) - Date.parse(b.start_date)) / 86400000));
+  const net = round2(t.income - t.expense);
+  const div = (a, c) => (c > 0 ? round2(a / c) : null);
+  return {
+    batch: b, days,
+    income: round2(t.income), expense: round2(t.expense), capex: round2(t.capex), net,
+    sold_qty: soldQty, sold_kg: soldKg, dead, loss: round2(mort.results[0].loss),
+    mortality_pct: b.initial_qty > 0 ? round2((dead / b.initial_qty) * 100) : null,
+    feed_kg: feedKg, feed_source: feedSource,
+    fcr: soldKg > 0 && feedKg > 0 ? round2(feedKg / soldKg) : null,
+    cost_per_kg: div(t.expense, soldKg), profit_per_kg: div(net, soldKg),
+    profit_per_piece: div(net, soldQty),
+  };
 }
 
 // ---------- রাউটার ----------
 async function handleApi(env, request, url) {
   const route = `${request.method} ${url.pathname}`;
   if (route === "POST /api/login") return login(env, request);
+  if (route === "POST /api/recover") return recoverPin(env, request);
 
   const ctx = await authenticate(request, env);
   const open = ["GET /api/me", "POST /api/change-pin", "POST /api/logout"];
@@ -1046,6 +1465,23 @@ async function handleApi(env, request, url) {
     case "POST /api/users": return createUser(env, ctx, request);
     case "POST /api/users/status": return setUserStatus(env, ctx, request);
     case "POST /api/users/reset-pin": return resetUserPin(env, ctx, request);
+    case "POST /api/recovery-code": return generateRecoveryCode(env, ctx, request);
+    case "POST /api/stock/items": return createStockItem(env, ctx, request);
+    case "POST /api/stock/items/update": return updateStockItem(env, ctx, request);
+    case "POST /api/stock/move": return stockMove(env, ctx, request);
+    case "POST /api/stock/void": return voidStockMove(env, ctx, request);
+    case "GET /api/workers": return workersList(env, ctx);
+    case "POST /api/workers": return createWorker(env, ctx, request);
+    case "POST /api/workers/update": return updateWorker(env, ctx, request);
+    case "POST /api/workers/accrue": return accrueSalaries(env, ctx, request);
+    case "POST /api/workers/pay": return workerPay(env, ctx, request);
+    case "POST /api/workers/void": return voidWorkerEntry(env, ctx, request);
+    case "GET /api/profit-share": return partnerShare(env, ctx, url);
+    case "POST /api/partners": return createPartner(env, ctx, request);
+    case "POST /api/partners/status": return setPartnerActive(env, ctx, request);
+    case "POST /api/profit-payouts": return payPartner(env, ctx, request);
+    case "POST /api/profit-payouts/void": return voidPayout(env, ctx, request);
+    case "GET /api/batch-analysis": return batchAnalysis(env, ctx, url);
     default: throw new HttpError(404, "পাওয়া যায়নি");
   }
 }
