@@ -99,7 +99,14 @@
     details.party { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; padding: 8px 10px; background: #fff; }
     details.party summary { cursor: pointer; font-weight: 700; display: flex; justify-content: space-between; gap: 8px; }
     .corr-box { background: #fef3c7; border: 1px solid #fcd34d; border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+    #printSheet { display: none; }
+    #printSheet h1 { font-size: 20px; margin: 0 0 4px; }
+    #printSheet h2 { font-size: 15px; margin: 16px 0 6px; border-bottom: 1px solid #999; padding-bottom: 2px; }
+    #printSheet table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    #printSheet td, #printSheet th { border: 1px solid #bbb; padding: 4px 6px; text-align: left; }
     @media print {
+      body.print-sheet > *:not(#printSheet) { display: none !important; }
+      body.print-sheet #printSheet { display: block !important; padding: 12px; color: #000; background: #fff; }
       .sidebar, .side-backdrop, .header, .view-label, .net-banner, .no-print, .toast { display: none !important; }
       .main { margin: 0 !important; max-width: none; padding: 0; }
       body { background: #fff; padding: 0; }
@@ -143,6 +150,7 @@
         <button class="nav-item" data-tab="entry"><span class="nav-ico">➕</span>নতুন হিসাব (আয়/খরচ)</button>
         <button class="nav-item" data-tab="mortality"><span class="nav-ico">🩺</span>মৃত্যু / স্টক</button>
         <button class="nav-item" data-tab="daily"><span class="nav-ico">📝</span>দৈনিক লগ ও রিমাইন্ডার</button>
+        <button class="nav-item" data-tab="health"><span class="nav-ico">🧪</span>পানি, ওজন ও টিকা</button>
         <button class="nav-item" data-tab="dues"><span class="nav-ico">📒</span>বাকি খাতা</button>
         <button class="nav-item" data-tab="stock"><span class="nav-ico">📦</span>গুদাম (ফিড/ওষুধ)</button>
         <button class="nav-item" data-tab="wallet"><span class="nav-ico">💰</span>ক্যাশ ওয়ালেট</button>
@@ -194,6 +202,10 @@
         <b>⚠️ পিন পুনরুদ্ধার কোড তৈরি করা নেই</b>
         <p class="muted" style="margin:4px 0 8px;">পিন ভুলে গেলে এই কোড ছাড়া মালিকের আইডি খোলা কঠিন। এখনই তৈরি করে কাগজে লিখে নিরাপদে রাখুন।</p>
         <button class="btn btn-amber btn-sm" data-act="goto-security">কোড তৈরি করুন</button>
+      </div>
+      <div class="card hidden" id="waterAlertBox" style="border:2px solid var(--red);">
+        <b>🧪 পানির মানে সতর্কতা (শেষ ২ দিন)</b>
+        <div id="waterAlertList" style="margin-top:6px;"></div>
       </div>
       <div class="card hidden" id="lowStockBox" style="border:2px solid var(--red);">
         <b>📦 গুদামে কম আছে</b>
@@ -415,6 +427,58 @@
       <div class="card">
         <h3 style="margin:0 0 8px; font-size:15px;">সাম্প্রতিক দৈনিক লগ</h3>
         <div id="dailyList"></div>
+      </div>
+    </div>
+
+    <!-- পানি, ওজন ও টিকা -->
+    <div id="tab-health" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 4px; font-size:16px;">🧪 পানির মান লগ</h3>
+        <p class="muted" style="margin:0 0 10px;">অক্সিজেন, তাপমাত্রা বা pH — যেটা মেপেছেন সেটা লিখুন। অক্সিজেন কমে গেলে মাছ মরার ঝুঁকি বাড়ে।</p>
+        <div class="row-2">
+          <div class="form-group"><label for="wDate">তারিখ</label><input type="date" id="wDate" /></div>
+          <div class="form-group"><label for="wUnit">সেকশন</label><select id="wUnit"></select></div>
+        </div>
+        <div class="form-group"><label for="wBatch">ব্যাচ / মৌসুম (ঐচ্ছিক)</label><select id="wBatch"></select></div>
+        <div class="row-2">
+          <div class="form-group"><label for="wDo">অক্সিজেন (mg/লিটার)</label><input type="number" id="wDo" inputmode="decimal" min="0" max="30" step="0.1" placeholder="যেমন ৪.৫" /></div>
+          <div class="form-group"><label for="wTemp">তাপমাত্রা (°সে.)</label><input type="number" id="wTemp" inputmode="decimal" min="0" max="60" step="0.1" placeholder="যেমন ৩০" /></div>
+        </div>
+        <div class="row-2">
+          <div class="form-group"><label for="wPh">pH</label><input type="number" id="wPh" inputmode="decimal" min="0" max="14" step="0.1" placeholder="যেমন ৭.৫" /></div>
+          <div class="form-group"><label for="wNote">নোট</label><input type="text" id="wNote" maxlength="300" placeholder="ঐচ্ছিক" /></div>
+        </div>
+        <button class="btn btn-primary btn-block" id="submitWaterBtn">পানির মান সংরক্ষণ করুন</button>
+        <div id="waterList" style="margin-top:12px;"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 4px; font-size:16px;">⚖️ নমুনা ওজন (বৃদ্ধি মাপা)</h3>
+        <p class="muted" style="margin:0 0 10px;">জাল ফেলে কয়েকটি মাছ/পশু ধরে একসাথে ওজন করুন (যেমন ২০টি = ৬ কেজি)। গড় ওজন ও আনুমানিক মোট ওজন নিজে হিসাব হবে। ১৫ দিন পরপর নিন।</p>
+        <div class="row-2">
+          <div class="form-group"><label for="gDate">তারিখ</label><input type="date" id="gDate" /></div>
+          <div class="form-group"><label for="gUnit">সেকশন</label><select id="gUnit"></select></div>
+        </div>
+        <div class="form-group"><label for="gBatch">ব্যাচ / মৌসুম (আবশ্যক)</label><select id="gBatch"></select></div>
+        <div class="row-2">
+          <div class="form-group"><label for="gCount">কয়টি ওজন করেছেন</label><input type="number" id="gCount" inputmode="numeric" min="1" step="1" placeholder="যেমন ২০" /></div>
+          <div class="form-group"><label for="gKg">মোট ওজন (কেজি)</label><input type="number" id="gKg" inputmode="decimal" min="0" step="0.01" placeholder="যেমন ৬" /></div>
+        </div>
+        <div class="form-group"><label for="gNote">নোট</label><input type="text" id="gNote" maxlength="300" placeholder="ঐচ্ছিক" /></div>
+        <button class="btn btn-primary btn-block" id="submitGrowthBtn">নমুনা ওজন সংরক্ষণ করুন</button>
+        <div id="growthList" style="margin-top:12px;"></div>
+      </div>
+
+      <div class="card hidden" id="vaccineCard">
+        <h3 style="margin:0 0 4px; font-size:16px;">💉 টিকা / কাজের তালিকা (নিজে থেকে রিমাইন্ডার)</h3>
+        <p class="muted" style="margin:0 0 10px;">ব্যাচ ও শুরুর তারিখ দিলে সময়মতো রিমাইন্ডার তৈরি হবে। ⚠️ এটি সাধারণ নির্দেশিকা — আপনার এলাকার পশু চিকিৎসক/মৎস্য কর্মকর্তার সাথে মিলিয়ে নিন; দরকারে রিমাইন্ডারের তারিখ বদলে নতুন করে দিন।</p>
+        <div class="form-group"><label for="vBatch">ব্যাচ</label><select id="vBatch"></select></div>
+        <div class="row-2">
+          <div class="form-group"><label for="vTpl">কোন তালিকা?</label><select id="vTpl"></select></div>
+          <div class="form-group"><label for="vStart">দিন গণনা শুরু (ছানা/বাচ্চা এলে বা ছাড়ার তারিখ)</label><input type="date" id="vStart" /></div>
+        </div>
+        <div id="vPreview" class="muted" style="margin-bottom:8px;"></div>
+        <button class="btn btn-amber btn-block" id="makeVaccineBtn">রিমাইন্ডার তৈরি করুন</button>
       </div>
     </div>
 
@@ -831,6 +895,8 @@
       <button class="btn btn-outline btn-block" style="margin-top:10px;" id="photoCloseBtn">বন্ধ করুন</button>
     </div>
   </div>
+
+  <div id="printSheet"></div>
 
   <script src="/app.js"></script>
 </body>

@@ -331,6 +331,8 @@ async function bootstrap(env, ctx) {
     ["investments", isAdmin ? "SELECT * FROM investments ORDER BY id DESC LIMIT 200" : "SELECT 1 WHERE 0", []],
     ["stockItems", "SELECT id, name, kind, unit, kg_per_unit, min_level, current_qty, active FROM stock_items ORDER BY active DESC, name", []],
     ["stockMoves", `SELECT m.id, m.item_id, m.date, m.move_type, m.qty, m.unit, m.batch_id, m.note, m.entered_by, m.status FROM stock_moves m${isStaff ? " WHERE m.entered_by = ?" : ""} ORDER BY m.id DESC LIMIT 100`, a],
+    ["waterLogs", `SELECT id, date, unit, batch_id, do_mgl, temp_c, ph, note, entered_by FROM water_logs WHERE status = 'ok'${own} ORDER BY id DESC LIMIT 100`, a],
+    ["growth", `SELECT id, date, unit, batch_id, sample_count, total_weight_kg, avg_g, note, entered_by FROM growth_samples WHERE status = 'ok'${own} ORDER BY id DESC LIMIT 100`, a],
     ["recov", isAdmin ? "SELECT user_id FROM recovery_codes WHERE user_id = ?" : "SELECT 1 WHERE 0", isAdmin ? [u.id] : []],
     ["invSum", isAdmin ? "SELECT entry_type, SUM(amount) AS total FROM investments GROUP BY entry_type" : "SELECT 1 WHERE 0", []],
     ["batches", "SELECT id, unit, name, start_date, end_date, status, initial_qty, note FROM batches ORDER BY status ASC, id DESC LIMIT 200", []],
@@ -385,6 +387,7 @@ async function bootstrap(env, ctx) {
     summary: { byUnit }, wallets, categories: cats,
     batches: r.batches, dues: r.dues, payments: r.payments, daily_logs: r.dailyLogs,
     reminders: r.reminders, closings: r.closings,
+    water_logs: r.waterLogs, growth_samples: r.growth,
     stock_items: r.stockItems, stock_moves: r.stockMoves, has_recovery: isAdmin ? r.recov.length > 0 : undefined,
     server_date: new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10),
   };
@@ -1001,6 +1004,8 @@ async function backup(env, ctx) {
     cash_closings: await q("SELECT * FROM cash_closings"),
     daily_logs: await q("SELECT * FROM daily_logs"),
     reminders: await q("SELECT * FROM reminders"),
+    water_logs: await q("SELECT * FROM water_logs"),
+    growth_samples: await q("SELECT * FROM growth_samples"),
     stock_items: await q("SELECT * FROM stock_items"),
     stock_moves: await q("SELECT * FROM stock_moves"),
     workers: await q("SELECT * FROM workers"),
@@ -1420,6 +1425,136 @@ async function batchAnalysis(env, ctx, url) {
   };
 }
 
+
+// ---------- v5: পানির মান, নমুনা ওজন, টিকার তালিকা ----------
+async function createWaterLog(env, ctx, request) {
+  const { user } = ctx;
+  const b = await readJson(request);
+  if (!isDate(b.date) || b.date > maxDate()) throw bad("তারিখ সঠিক নয়");
+  const unitRow = await getUnit(env, user, b.unit);
+  const opt = (v, name, min, max) => (v === undefined || v === null || v === "" ? null : round2(numIn(v, name, { min, max })));
+  const doMgl = opt(b.do_mgl, "অক্সিজেন", 0, 30);
+  const temp = opt(b.temp_c, "তাপমাত্রা", 0, 60);
+  const ph = opt(b.ph, "pH", 0, 14);
+  if (doMgl === null && temp === null && ph === null) throw bad("অন্তত একটি মান (অক্সিজেন, তাপমাত্রা বা pH) লিখুন");
+  const note = text(b.note, 300, "নোট");
+  const batchId = await checkBatch(env, b.batch_id, unitRow.unit_key);
+  const clientRef = b.client_ref ? text(b.client_ref, 64, "রেফারেন্স") : null;
+  if (clientRef) {
+    const dup = await env.DB.prepare("SELECT id FROM water_logs WHERE entered_by = ? AND client_ref = ?").bind(user.id, clientRef).first();
+    if (dup) return { success: true, id: dup.id, duplicate: true };
+  }
+  const res = await env.DB.batch([
+    env.DB.prepare("INSERT INTO water_logs (date, unit, batch_id, do_mgl, temp_c, ph, note, client_ref, entered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(b.date, unitRow.unit_key, batchId, doMgl, temp, ph, note, clientRef, user.id),
+    auditLastStmt(env, user.id, "CREATE", "water_logs", `${unitRow.unit_key} DO=${doMgl ?? "-"} T=${temp ?? "-"} pH=${ph ?? "-"}`),
+  ]);
+  return { success: true, id: res[0].meta.last_row_id };
+}
+
+async function createGrowthSample(env, ctx, request) {
+  const { user } = ctx;
+  const b = await readJson(request);
+  if (!isDate(b.date) || b.date > maxDate()) throw bad("তারিখ সঠিক নয়");
+  const unitRow = await getUnit(env, user, b.unit);
+  if (b.batch_id === undefined || b.batch_id === null || b.batch_id === "") throw bad("ব্যাচ বেছে নিন");
+  const batchId = await checkBatch(env, b.batch_id, unitRow.unit_key);
+  const count = Number(b.sample_count);
+  if (!Number.isInteger(count) || count < 1 || count > 100000) throw bad("কতগুলো মাছ/পশু ওজন করেছেন তা লিখুন");
+  const totalKg = round2(numIn(b.total_weight_kg, "মোট ওজন (কেজি)", { min: 0, max: 1e6 }));
+  if (totalKg <= 0) throw bad("মোট ওজন লিখুন");
+  const avgG = round2((totalKg * 1000) / count);
+  const note = text(b.note, 300, "নোট");
+  const clientRef = b.client_ref ? text(b.client_ref, 64, "রেফারেন্স") : null;
+  if (clientRef) {
+    const dup = await env.DB.prepare("SELECT id FROM growth_samples WHERE entered_by = ? AND client_ref = ?").bind(user.id, clientRef).first();
+    if (dup) return { success: true, id: dup.id, duplicate: true };
+  }
+  const res = await env.DB.batch([
+    env.DB.prepare("INSERT INTO growth_samples (date, unit, batch_id, sample_count, total_weight_kg, avg_g, note, client_ref, entered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(b.date, unitRow.unit_key, batchId, count, totalKg, avgG, note, clientRef, user.id),
+    auditLastStmt(env, user.id, "CREATE", "growth_samples", `ব্যাচ #${batchId}: গড় ${avgG} গ্রাম (${count}টি)`),
+  ]);
+  return { success: true, id: res[0].meta.last_row_id, avg_g: avgG };
+}
+
+async function voidHealthRow(env, ctx, request, table, label) {
+  requireRole(ctx, "admin", "manager");
+  const b = await readJson(request);
+  const id = intId(b.id);
+  const row = await env.DB.prepare(`SELECT id, unit, status, entered_by FROM ${table} WHERE id = ?`).bind(id).first();
+  if (!row) throw new HttpError(404, "পাওয়া যায়নি");
+  if (row.status === "void") throw new HttpError(409, "আগেই বাতিল");
+  assertUnitAccess(ctx.user, row.unit);
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE ${table} SET status = 'void' WHERE id = ?`).bind(id),
+    auditStmt(env, ctx.user.id, "VOID", table, id, label),
+  ]);
+  return { success: true };
+}
+
+// সাধারণ নির্দেশিকা — স্থানীয় পশু চিকিৎসকের পরামর্শের সাথে মিলিয়ে নিতে হবে
+const VACCINE_TEMPLATES = {
+  broiler: { label: "ব্রয়লার / মুরগি", items: [[4, "রাণীক্ষেত (ND) টিকা"], [8, "গামবোরো (IBD) ১ম ডোজ"], [15, "গামবোরো (IBD) ২য় ডোজ"], [22, "রাণীক্ষেত (ND) বুস্টার"]] },
+  duck: { label: "হাঁস", items: [[21, "ডাক প্লেগ টিকা"], [30, "ডাক কলেরা টিকা"], [45, "কৃমিনাশক ওষুধ"]] },
+  goat: { label: "ছাগল", items: [[60, "কৃমিনাশক ওষুধ"], [100, "পিপিআর (PPR) টিকা"], [120, "খুরা রোগের (FMD) টিকা"]] },
+  fish: { label: "মাছ / ঘের (নমুনা ওজন ও পরীক্ষা)", items: [[15, "নমুনা ওজন নিন ও পানি পরীক্ষা"], [30, "নমুনা ওজন নিন ও পানি পরীক্ষা"], [45, "নমুনা ওজন নিন ও পানি পরীক্ষা"], [60, "নমুনা ওজন নিন ও পানি পরীক্ষা"], [75, "নমুনা ওজন নিন ও পানি পরীক্ষা"], [90, "নমুনা ওজন নিন ও পানি পরীক্ষা"]] },
+};
+
+async function createVaccinePlan(env, ctx, request) {
+  requireRole(ctx, "admin", "manager");
+  const b = await readJson(request);
+  const tpl = Object.hasOwn(VACCINE_TEMPLATES, String(b.template)) ? VACCINE_TEMPLATES[b.template] : null;
+  if (!tpl) throw bad("তালিকার ধরন সঠিক নয়");
+  if (!isDate(b.start_date)) throw bad("শুরুর তারিখ সঠিক নয়");
+  const batchId = intId(b.batch_id, "ব্যাচ");
+  const batch = await env.DB.prepare("SELECT id, unit, name FROM batches WHERE id = ?").bind(batchId).first();
+  if (!batch) throw new HttpError(404, "ব্যাচ পাওয়া যায়নি");
+  assertUnitAccess(ctx.user, batch.unit);
+  const stmts = [];
+  let created = 0;
+  for (const [day, name] of tpl.items) {
+    const due = new Date(Date.parse(b.start_date + "T00:00:00Z") + day * 86400000).toISOString().slice(0, 10);
+    const title = `[${batch.name}] ${name} (দিন ${day})`.slice(0, 120);
+    const dup = await env.DB.prepare("SELECT id FROM reminders WHERE title = ? AND due_date = ? AND unit = ?").bind(title, due, batch.unit).first();
+    if (dup) continue;
+    stmts.push(env.DB.prepare("INSERT INTO reminders (title, unit, due_date, created_by) VALUES (?, ?, ?, ?)").bind(title, batch.unit, due, ctx.user.id));
+    created++;
+  }
+  stmts.push(auditStmt(env, ctx.user.id, "CREATE", "reminders", batchId, `${tpl.label} তালিকা: ${created}টি`));
+  await env.DB.batch(stmts);
+  return { success: true, created };
+}
+
+async function batchHealth(env, ctx, url) {
+  requireRole(ctx, "admin", "manager");
+  const id = intId(url.searchParams.get("id"), "ব্যাচ");
+  const b = await env.DB.prepare("SELECT id, unit, name, start_date, end_date, status, initial_qty FROM batches WHERE id = ?").bind(id).first();
+  if (!b) throw new HttpError(404, "ব্যাচ পাওয়া যায়নি");
+  assertUnitAccess(ctx.user, b.unit);
+  const [samples, water, mort, sold, rems] = await env.DB.batch([
+    env.DB.prepare("SELECT id, date, sample_count, total_weight_kg, avg_g FROM growth_samples WHERE batch_id = ? AND status = 'ok' ORDER BY date, id").bind(id),
+    env.DB.prepare("SELECT id, date, do_mgl, temp_c, ph FROM water_logs WHERE batch_id = ? AND status = 'ok' ORDER BY date DESC, id DESC LIMIT 60").bind(id),
+    env.DB.prepare("SELECT COALESCE(SUM(count),0) AS dead FROM mortality_logs WHERE status = 'approved' AND batch_id = ? AND event_type = 'death'").bind(id),
+    env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN stock_effect = 'out' THEN qty END),0) AS q FROM transactions WHERE status = 'approved' AND batch_id = ? AND type = 'income'").bind(id),
+    env.DB.prepare("SELECT title, due_date, status FROM reminders WHERE title LIKE ? ORDER BY due_date").bind(`[${b.name}]%`),
+  ]);
+  const live = Math.max(0, b.initial_qty - mort.results[0].dead - sold.results[0].q);
+  const sm = samples.results;
+  const last = sm.length ? sm[sm.length - 1] : null;
+  let gainPerDay = null;
+  if (sm.length >= 2) {
+    const first = sm[0];
+    const days = Math.round((Date.parse(last.date) - Date.parse(first.date)) / 86400000);
+    if (days > 0) gainPerDay = round2((last.avg_g - first.avg_g) / days);
+  }
+  return {
+    batch: b, samples: sm, water: water.results, reminders: rems.results,
+    est_live: live,
+    last_avg_g: last ? last.avg_g : null,
+    est_biomass_kg: last && live > 0 ? round2((live * last.avg_g) / 1000) : null,
+    gain_g_per_day: gainPerDay,
+  };
+}
+
 // ---------- রাউটার ----------
 async function handleApi(env, request, url) {
   const route = `${request.method} ${url.pathname}`;
@@ -1454,6 +1589,12 @@ async function handleApi(env, request, url) {
     case "POST /api/daily-logs": return createDailyLog(env, ctx, request);
     case "POST /api/reminders": return createReminder(env, ctx, request);
     case "POST /api/reminders/done": return doneReminder(env, ctx, request);
+    case "POST /api/water-logs": return createWaterLog(env, ctx, request);
+    case "POST /api/water-logs/void": return voidHealthRow(env, ctx, request, "water_logs", "পানির মান লগ বাতিল");
+    case "POST /api/growth-samples": return createGrowthSample(env, ctx, request);
+    case "POST /api/growth-samples/void": return voidHealthRow(env, ctx, request, "growth_samples", "নমুনা ওজন বাতিল");
+    case "POST /api/vaccine-plan": return createVaccinePlan(env, ctx, request);
+    case "GET /api/batch-health": return batchHealth(env, ctx, url);
     case "POST /api/cash-closing": return cashClosing(env, ctx, request);
     case "POST /api/transactions": return createTransaction(env, ctx, request);
     case "POST /api/transactions/status": return txStatus(env, ctx, request);

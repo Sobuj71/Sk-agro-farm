@@ -170,7 +170,7 @@ function switchTab(name) {
   document.querySelectorAll('#tabBar .nav-item').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   closeSidebar();
   window.scrollTo(0, 0);
-  ['dashboard', 'entry', 'mortality', 'daily', 'dues', 'stock', 'wallet', 'reports', 'batches', 'invest', 'staff', 'workers', 'partners', 'audit'].forEach((t) => $('tab-' + t).classList.add('hidden'));
+  ['dashboard', 'entry', 'mortality', 'daily', 'dues', 'stock', 'wallet', 'reports', 'batches', 'health', 'invest', 'staff', 'workers', 'partners', 'audit'].forEach((t) => $('tab-' + t).classList.add('hidden'));
   $('tab-' + name).classList.remove('hidden');
   if (name === 'workers') loadWorkers();
   if (name === 'partners') loadPartners();
@@ -188,7 +188,7 @@ function closeSidebar() {
 function setUnitFilter(unit) {
   unitFilter = unit;
   document.querySelectorAll('#unitFilterBar .nav-item').forEach((p) => p.classList.toggle('active', p.dataset.unit === unit));
-  if (appData) { renderDashboard(); renderDues(); }
+  if (appData) { renderDashboard(); renderDues(); renderHealth(); }
   switchTab('dashboard');
 }
 
@@ -509,6 +509,7 @@ function renderAll() {
   renderBatches();
   renderUnitList();
   renderStock();
+  renderHealth();
 }
 
 function renderDashboard() {
@@ -722,6 +723,8 @@ function renderUnitSelects() {
   fillUnitSelect('txUnit');
   fillUnitSelect('mortUnit');
   fillUnitSelect('dailyUnit');
+  fillUnitSelect('wUnit');
+  fillUnitSelect('gUnit');
   fillUnitSelect('remUnit', { all: true, allLabel: 'সব সেকশন' });
   fillUnitSelect('batchUnit');
   fillUnitSelect('repUnit', { all: 'x', allLabel: 'সব সেকশন', every: true });
@@ -738,12 +741,15 @@ function refreshBatchSelects() {
   fillBatchSelect('txBatch', $('txUnit').value);
   fillBatchSelect('mortBatch', $('mortUnit').value);
   fillBatchSelect('dailyBatch', $('dailyUnit').value);
+  fillBatchSelect('wBatch', $('wUnit').value);
+  fillBatchSelect('gBatch', $('gUnit').value, true, '— ব্যাচ বেছে নিন —');
+  fillBatchSelect('vBatch', '', true, '— ব্যাচ বেছে নিন —');
   fillBatchSelect('repBatch', $('repUnit').value, false, 'সব ব্যাচ');
 }
 const mortRate = (u) => { const t = (u.current_stock || 0) + (u.total_dead || 0); return t > 0 ? (u.total_dead / t) * 100 : 0; };
 
 // ====== v3: অফলাইন কিউ (IndexedDB) ======
-const QUEUEABLE = ['/api/transactions', '/api/mortality', '/api/daily-logs', '/api/payments', '/api/stock/move'];
+const QUEUEABLE = ['/api/transactions', '/api/mortality', '/api/daily-logs', '/api/payments', '/api/stock/move', '/api/water-logs', '/api/growth-samples'];
 let offlineMode = false;
 function idb() {
   return new Promise((res, rej) => {
@@ -1002,7 +1008,7 @@ async function createBatch() {
 }
 function renderBatches() {
   $('batchCreateCard').classList.toggle('hidden', currentUser.role === 'staff');
-  $('batchList').innerHTML = (appData.batches || []).map((b) => `<div class="list-item"><div><b>${esc(b.name)}</b> (${esc(unitName(b.unit))})<br><small class="muted">শুরু ${esc(b.start_date)}${b.end_date ? ' | শেষ ' + esc(b.end_date) : ''} | শুরুর সংখ্যা ${fmt(b.initial_qty)}${b.note ? ' | ' + esc(b.note) : ''}</small></div><div class="actions"><span class="badge ${b.status === 'open' ? 'badge-blue' : 'badge-amber'}">${b.status === 'open' ? 'চলমান' : 'শেষ'}</span>${currentUser.role !== 'staff' ? `<button class="btn btn-sm btn-primary" data-act="batch-analysis" data-id="${esc(b.id)}">📊 বিশ্লেষণ</button>` : ''}<button class="btn btn-sm btn-outline" data-act="batch-report" data-id="${esc(b.id)}" data-unit="${esc(b.unit)}">📈 রিপোর্ট</button>${currentUser.role === 'admin' && b.status === 'open' ? `<button class="btn btn-sm btn-amber" data-act="batch-close" data-id="${esc(b.id)}">🔒 শেষ করুন</button>` : ''}</div></div>`).join('') || '<p class="muted">কোনো ব্যাচ নেই</p>';
+  $('batchList').innerHTML = (appData.batches || []).map((b) => `<div class="list-item"><div><b>${esc(b.name)}</b> (${esc(unitName(b.unit))})<br><small class="muted">শুরু ${esc(b.start_date)}${b.end_date ? ' | শেষ ' + esc(b.end_date) : ''} | শুরুর সংখ্যা ${fmt(b.initial_qty)}${b.note ? ' | ' + esc(b.note) : ''}</small></div><div class="actions"><span class="badge ${b.status === 'open' ? 'badge-blue' : 'badge-amber'}">${b.status === 'open' ? 'চলমান' : 'শেষ'}</span>${currentUser.role !== 'staff' ? `<button class="btn btn-sm btn-primary" data-act="batch-analysis" data-id="${esc(b.id)}">📊 বিশ্লেষণ</button>` : ''}<button class="btn btn-sm btn-outline" data-act="batch-report" data-id="${esc(b.id)}" data-unit="${esc(b.unit)}">📈 রিপোর্ট</button>${currentUser.role !== 'staff' ? `<button class="btn btn-sm btn-outline" data-act="batch-print" data-id="${esc(b.id)}">🖨️ প্রিন্ট/PDF</button>` : ''}${currentUser.role === 'admin' && b.status === 'open' ? `<button class="btn btn-sm btn-amber" data-act="batch-close" data-id="${esc(b.id)}">🔒 শেষ করুন</button>` : ''}</div></div>`).join('') || '<p class="muted">কোনো ব্যাচ নেই</p>';
 }
 
 // ====== v3: রিপোর্ট ======
@@ -1312,6 +1318,127 @@ async function showBatchAnalysis(id) {
   });
 }
 
+// ====== v5: পানির মান, নমুনা ওজন, টিকা, প্রিন্ট রিপোর্ট ======
+// সাধারণ নির্দেশিকা সীমা (প্রজাতিভেদে ভিন্ন হতে পারে)
+function waterFlags(w) {
+  const f = [];
+  if (w.do_mgl !== null && w.do_mgl !== undefined) {
+    if (w.do_mgl < 3) f.push({ lvl: 'red', t: `অক্সিজেন বিপজ্জনক কম (${w.do_mgl})` });
+    else if (w.do_mgl < 5) f.push({ lvl: 'amber', t: `অক্সিজেন কম (${w.do_mgl})` });
+  }
+  if (w.temp_c !== null && w.temp_c !== undefined) {
+    if (w.temp_c > 35) f.push({ lvl: 'red', t: `পানি অতিরিক্ত গরম (${w.temp_c}°)` });
+    else if (w.temp_c > 33) f.push({ lvl: 'amber', t: `পানি বেশি গরম (${w.temp_c}°)` });
+  }
+  if (w.ph !== null && w.ph !== undefined && (w.ph < 6.5 || w.ph > 9)) f.push({ lvl: w.ph < 6 || w.ph > 9.5 ? 'red' : 'amber', t: `pH সীমার বাইরে (${w.ph})` });
+  return f;
+}
+let waterRef = newRef();
+let growthRef = newRef();
+const numOrUndef = (id) => { const v = $(id).value; return v === '' ? undefined : Number(v); };
+async function submitWater() {
+  const body = { date: $('wDate').value, unit: $('wUnit').value, batch_id: parseInt($('wBatch').value, 10) || undefined, do_mgl: numOrUndef('wDo'), temp_c: numOrUndef('wTemp'), ph: numOrUndef('wPh'), note: $('wNote').value, client_ref: waterRef };
+  if (body.do_mgl === undefined && body.temp_c === undefined && body.ph === undefined) return toast('অন্তত একটি মান লিখুন', true);
+  await guarded($('submitWaterBtn'), async () => {
+    const r = await api('/api/water-logs', { method: 'POST', body });
+    toast(r.queued ? 'ফোনে জমা হয়েছে, ইন্টারনেট পেলে পাঠানো হবে' : 'পানির মান সংরক্ষিত');
+    ['wDo', 'wTemp', 'wPh', 'wNote'].forEach((id) => { $(id).value = ''; });
+    waterRef = newRef();
+    await loadData();
+  });
+}
+async function submitGrowth() {
+  const sample_count = parseInt($('gCount').value, 10);
+  const total_weight_kg = parseFloat($('gKg').value);
+  const batch_id = parseInt($('gBatch').value, 10);
+  if (!batch_id) return toast('ব্যাচ বেছে নিন', true);
+  if (!(sample_count > 0) || !(total_weight_kg > 0)) return toast('কয়টি ও মোট কেজি লিখুন', true);
+  await guarded($('submitGrowthBtn'), async () => {
+    const r = await api('/api/growth-samples', { method: 'POST', body: { date: $('gDate').value, unit: $('gUnit').value, batch_id, sample_count, total_weight_kg, note: $('gNote').value, client_ref: growthRef } });
+    toast(r.queued ? 'ফোনে জমা হয়েছে, ইন্টারনেট পেলে পাঠানো হবে' : `গড় ওজন ${fmt(r.avg_g)} গ্রাম`);
+    ['gCount', 'gKg', 'gNote'].forEach((id) => { $(id).value = ''; });
+    growthRef = newRef();
+    await loadData();
+  });
+}
+const VACC_PREVIEW = {
+  broiler: [[4, 'রাণীক্ষেত (ND)'], [8, 'গামবোরো ১ম'], [15, 'গামবোরো ২য়'], [22, 'রাণীক্ষেত বুস্টার']],
+  duck: [[21, 'ডাক প্লেগ'], [30, 'ডাক কলেরা'], [45, 'কৃমিনাশক']],
+  goat: [[60, 'কৃমিনাশক'], [100, 'পিপিআর'], [120, 'খুরা (FMD)']],
+  fish: [[15, 'নমুনা ওজন ও পানি পরীক্ষা'], [30, 'ঐ'], [45, 'ঐ'], [60, 'ঐ'], [75, 'ঐ'], [90, 'ঐ']],
+};
+const VACC_LABEL = { broiler: 'ব্রয়লার / মুরগি', duck: 'হাঁস', goat: 'ছাগল', fish: 'মাছ / ঘের (নমুনা ওজন ও পরীক্ষা)' };
+function addDays(ds, n) { const d = new Date(ds + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function previewVaccine() {
+  const start = $('vStart').value;
+  const items = VACC_PREVIEW[$('vTpl').value] || [];
+  $('vPreview').innerHTML = start ? items.map(([d, n]) => `${esc(addDays(start, d))} — ${esc(n)}`).join('<br>') : '';
+}
+async function makeVaccinePlan() {
+  const batch_id = parseInt($('vBatch').value, 10);
+  if (!batch_id) return toast('ব্যাচ বেছে নিন', true);
+  if (!$('vStart').value) return toast('শুরুর তারিখ দিন', true);
+  await guarded($('makeVaccineBtn'), async () => {
+    const r = await api('/api/vaccine-plan', { method: 'POST', body: { batch_id, template: $('vTpl').value, start_date: $('vStart').value } });
+    toast(r.created ? `${r.created}টি রিমাইন্ডার তৈরি হয়েছে (দৈনিক লগ ট্যাবে দেখুন)` : 'এই রিমাইন্ডারগুলো আগেই আছে');
+    await loadData();
+  });
+}
+function renderHealth() {
+  if (!$('tab-health')) return;
+  const isStaff = currentUser.role === 'staff';
+  $('vaccineCard').classList.toggle('hidden', isStaff);
+  if (!$('vTpl').options.length) { $('vTpl').innerHTML = Object.keys(VACC_LABEL).map((k) => `<option value="${k}">${esc(VACC_LABEL[k])}</option>`).join(''); previewVaccine(); }
+  const bName = (id) => { const b = (appData.batches || []).find((x) => x.id === id); return b ? b.name : ''; };
+  const water = appData.water_logs || [];
+  $('waterList').innerHTML = water.slice(0, 20).map((w) => {
+    const fl = waterFlags(w);
+    const vals = [w.do_mgl !== null ? `O₂ ${w.do_mgl}` : '', w.temp_c !== null ? `${w.temp_c}°সে.` : '', w.ph !== null ? `pH ${w.ph}` : ''].filter(Boolean).join(' | ');
+    const flags = fl.map((x) => `<span class="badge ${x.lvl === 'red' ? 'badge-red' : 'badge-amber'}">⚠️ ${esc(x.t)}</span>`).join(' ');
+    return `<div class="list-item"><div><b>${esc(vals)}</b> (${esc(unitName(w.unit))}${w.batch_id ? ' • ' + esc(bName(w.batch_id)) : ''})<br><small class="muted">${esc(w.date)} | ${esc(userName(w.entered_by))}${w.note ? ' | ' + esc(w.note) : ''}</small>${flags ? '<br>' + flags : ''}</div>${isStaff ? '' : `<div><button class="btn btn-sm btn-outline" data-act="water-void" data-id="${esc(w.id)}">🚫</button></div>`}</div>`;
+  }).join('') || '<p class="muted">কোনো এন্ট্রি নেই</p>';
+  const gs = appData.growth_samples || [];
+  $('growthList').innerHTML = gs.slice(0, 20).map((g) => `<div class="list-item"><div><b>গড় ${fmt(g.avg_g)} গ্রাম</b> (${fmt(g.sample_count)}টি = ${fmt(g.total_weight_kg)} কেজি)<br><small class="muted">${esc(g.date)} | ${esc(bName(g.batch_id))} | ${esc(unitName(g.unit))}${g.note ? ' | ' + esc(g.note) : ''}</small></div>${isStaff ? '' : `<div><button class="btn btn-sm btn-outline" data-act="sample-void" data-id="${esc(g.id)}">🚫</button></div>`}</div>`).join('') || '<p class="muted">কোনো নমুনা নেই</p>';
+  // ড্যাশবোর্ড সতর্কতা: শেষ ২ দিন
+  const from = addDays(todayStr(), -2);
+  const alerts = [];
+  water.filter((w) => w.date >= from && (unitFilter === 'all' || w.unit === unitFilter)).forEach((w) => waterFlags(w).forEach((x) => alerts.push({ w, x })));
+  $('waterAlertBox').classList.toggle('hidden', !alerts.length);
+  $('waterAlertList').innerHTML = alerts.slice(0, 8).map(({ w, x }) => `<div class="list-item"><div><b>${esc(unitName(w.unit))}</b> — ${esc(x.t)}<br><small class="muted">${esc(w.date)}</small></div><span class="badge ${x.lvl === 'red' ? 'badge-red' : 'badge-amber'}">${x.lvl === 'red' ? 'জরুরি' : 'সতর্ক'}</span></div>`).join('');
+}
+async function printBatchReport(id) {
+  await guarded(null, async () => {
+    const [a, h] = await Promise.all([api('/api/batch-analysis?id=' + encodeURIComponent(id)), api('/api/batch-health?id=' + encodeURIComponent(id))]);
+    const nz = (v, suf = '') => (v === null || v === undefined ? '—' : fmt(v) + suf);
+    const tr = (l, v) => `<tr><td>${esc(l)}</td><td><b>${v}</b></td></tr>`;
+    const wRows = h.water.slice(0, 15).map((w) => `<tr><td>${esc(w.date)}</td><td>${nz(w.do_mgl)}</td><td>${nz(w.temp_c)}</td><td>${nz(w.ph)}</td></tr>`).join('');
+    const sRows = h.samples.map((g) => `<tr><td>${esc(g.date)}</td><td>${fmt(g.sample_count)}</td><td>${fmt(g.total_weight_kg)}</td><td>${fmt(g.avg_g)}</td></tr>`).join('');
+    const rRows = h.reminders.map((r) => `<tr><td>${esc(r.due_date)}</td><td>${esc(r.title)}</td><td>${r.status === 'done' ? 'সম্পন্ন' : 'বাকি'}</td></tr>`).join('');
+    $('printSheet').innerHTML = `
+      <h1>খামার ও ঘের হিসাব — ব্যাচ রিপোর্ট</h1>
+      <div>${esc(a.batch.name)} (${esc(unitName(a.batch.unit))}) | শুরু ${esc(a.batch.start_date)}${a.batch.end_date ? ' | শেষ ' + esc(a.batch.end_date) : ' | চলমান'} | ${fmt(a.days)} দিন | শুরুর সংখ্যা ${fmt(a.batch.initial_qty)}</div>
+      <div class="muted">তৈরির তারিখ: ${esc(todayStr())}</div>
+      <h2>আয়-ব্যয় ও দক্ষতা</h2>
+      <table><tbody>
+        ${tr('মোট বিক্রি', fmt(a.income) + ' ৳')}${tr('মোট খরচ', fmt(a.expense) + ' ৳')}${tr('নিট লাভ / ক্ষতি', fmt(a.net) + ' ৳')}
+        ${tr('বিক্রি', `${fmt(a.sold_qty)} টি / ${fmt(a.sold_kg)} কেজি`)}${tr('প্রতি কেজিতে খরচ', nz(a.cost_per_kg, ' ৳'))}${tr('প্রতি কেজিতে লাভ', nz(a.profit_per_kg, ' ৳'))}
+        ${tr('খাদ্য ব্যবহার', a.feed_kg ? fmt(a.feed_kg) + ' কেজি' : '—')}${tr('FCR', nz(a.fcr))}
+        ${tr('মৃত্যু', `${fmt(a.dead)} টি${a.mortality_pct === null ? '' : ' (' + a.mortality_pct + '%)'}`)}${tr('মৃত্যুজনিত আনুমানিক ক্ষতি', fmt(a.loss) + ' ৳')}${tr('অবকাঠামো খরচ (লাভ-ক্ষতির বাইরে)', fmt(a.capex) + ' ৳')}
+      </tbody></table>
+      <h2>বৃদ্ধি (নমুনা ওজন)</h2>
+      ${h.samples.length ? `<table><thead><tr><th>তারিখ</th><th>কয়টি</th><th>মোট কেজি</th><th>গড় গ্রাম</th></tr></thead><tbody>${sRows}</tbody></table>
+        <div>আনুমানিক জীবিত: ${fmt(h.est_live)} টি | আনুমানিক মোট ওজন: ${nz(h.est_biomass_kg, ' কেজি')} | দৈনিক বৃদ্ধি: ${nz(h.gain_g_per_day, ' গ্রাম')}</div>` : '<div>কোনো নমুনা ওজন নেই</div>'}
+      <h2>পানির মান (সাম্প্রতিক)</h2>
+      ${h.water.length ? `<table><thead><tr><th>তারিখ</th><th>অক্সিজেন</th><th>তাপমাত্রা</th><th>pH</th></tr></thead><tbody>${wRows}</tbody></table>` : '<div>কোনো এন্ট্রি নেই</div>'}
+      ${h.reminders.length ? `<h2>টিকা / কাজের তালিকা</h2><table><thead><tr><th>তারিখ</th><th>কাজ</th><th>অবস্থা</th></tr></thead><tbody>${rRows}</tbody></table>` : ''}
+      <p style="margin-top:14px;font-size:12px;">শুধু যেসব এন্ট্রিতে এই ব্যাচ বাছা হয়েছে সেগুলো ধরা হয়েছে। জীবিত সংখ্যা ও ওজন আনুমানিক।</p>`;
+    document.body.classList.add('print-sheet');
+    const done = () => { document.body.classList.remove('print-sheet'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+  });
+}
+
 // ====== CSV ======
 async function exportCSV() {
   await guarded($('exportBtn'), async () => {
@@ -1387,8 +1514,12 @@ function bind() {
   $('psRunBtn').addEventListener('click', loadPartners);
 
   // v3
-  ['txUnit', 'mortUnit', 'dailyUnit', 'repUnit'].forEach((id) => $(id).addEventListener('change', refreshBatchSelects));
+  ['txUnit', 'mortUnit', 'dailyUnit', 'repUnit', 'wUnit', 'gUnit'].forEach((id) => $(id).addEventListener('change', refreshBatchSelects));
   $('submitDailyBtn').addEventListener('click', submitDaily);
+  $('submitWaterBtn').addEventListener('click', submitWater);
+  $('submitGrowthBtn').addEventListener('click', submitGrowth);
+  $('makeVaccineBtn').addEventListener('click', makeVaccinePlan);
+  ['vBatch', 'vTpl', 'vStart'].forEach((id) => $(id).addEventListener('change', previewVaccine));
   $('createRemBtn').addEventListener('click', createReminder);
   $('duesModeBar').addEventListener('click', (e) => { const b = e.target.closest('.pill'); if (b) { duesMode = b.dataset.mode; renderDues(); } });
   $('paySaveBtn').addEventListener('click', savePay);
@@ -1420,6 +1551,9 @@ function bind() {
     else if (act === 'correct') startCorrection(id);
     else if (act === 'goto-security') switchTab('audit');
     else if (act === 'batch-analysis') showBatchAnalysis(id);
+    else if (act === 'batch-print') printBatchReport(id);
+    else if (act === 'water-void') { if (confirm('এই পানির মান এন্ট্রি বাতিল করবেন?')) guarded(null, async () => { await api('/api/water-logs/void', { method: 'POST', body: { id: Number(id) } }); await loadData(); }); }
+    else if (act === 'sample-void') { if (confirm('এই নমুনা ওজন বাতিল করবেন?')) guarded(null, async () => { await api('/api/growth-samples/void', { method: 'POST', body: { id: Number(id) } }); await loadData(); }); }
     else if (act === 'sm-void') { if (confirm('এই গুদাম এন্ট্রি বাতিল করবেন?')) guarded(null, async () => { await api('/api/stock/void', { method: 'POST', body: { id: Number(id) } }); await loadData(); }); }
     else if (act === 'w-adv' || act === 'w-pay') {
       const w = workersData.workers.find((x) => String(x.id) === String(id));
@@ -1453,6 +1587,9 @@ function boot() {
   $('txDate').value = todayStr();
   $('mortDate').value = todayStr();
   $('dailyDate').value = todayStr();
+  $('wDate').value = todayStr();
+  $('gDate').value = todayStr();
+  $('vStart').value = todayStr();
   $('smDate').value = todayStr();
   $('accMonth').value = todayStr().slice(0, 7);
   $('psFrom').value = todayStr().slice(0, 8) + '01';
