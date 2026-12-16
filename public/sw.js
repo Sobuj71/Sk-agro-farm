@@ -1,6 +1,6 @@
 // অ্যাপের কাঠামো অফলাইনেও খোলার জন্য সহজ ক্যাশ। /api কখনো ক্যাশ হয় না।
-const CACHE = "farm-hisab-v6";
-const SHELL = ["/", "/app.js", "/manifest.webmanifest", "/icon-192.png"];
+const CACHE = "farm-hisab-v7";
+const SHELL = ["/", "/app.js", "/manifest.webmanifest", "/icon-192.png", "/logo.png"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });

@@ -1417,7 +1417,7 @@ async function printBatchReport(id) {
     const sRows = h.samples.map((g) => `<tr><td>${esc(g.date)}</td><td>${fmt(g.sample_count)}</td><td>${fmt(g.total_weight_kg)}</td><td>${fmt(g.avg_g)}</td></tr>`).join('');
     const rRows = h.reminders.map((r) => `<tr><td>${esc(r.due_date)}</td><td>${esc(r.title)}</td><td>${r.status === 'done' ? 'সম্পন্ন' : 'বাকি'}</td></tr>`).join('');
     $('printSheet').innerHTML = `
-      <h1>খামার ও ঘের হিসাব — ব্যাচ রিপোর্ট</h1>
+      <div style="display:flex;align-items:center;gap:10px;"><img src="/logo.png" alt="" width="64" height="64" /><h1>এসকে গ্রীন এগ্রো ফার্ম — ব্যাচ রিপোর্ট</h1></div>
       <div>${esc(a.batch.name)} (${esc(unitName(a.batch.unit))}) | শুরু ${esc(a.batch.start_date)}${a.batch.end_date ? ' | শেষ ' + esc(a.batch.end_date) : ' | চলমান'} | ${fmt(a.days)} দিন | শুরুর সংখ্যা ${fmt(a.batch.initial_qty)}</div>
       <div class="muted">তৈরির তারিখ: ${esc(todayStr())}</div>
       <h2>আয়-ব্যয় ও দক্ষতা</h2>

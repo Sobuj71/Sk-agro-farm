@@ -1,10 +1,10 @@
 {
-  "name": "খামার ও ঘের হিসাব প্রো",
-  "short_name": "খামার হিসাব",
+  "name": "এসকে গ্রীন এগ্রো ফার্ম",
+  "short_name": "SK Green Agro",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f1f5f9",
-  "theme_color": "#0f766e",
+  "theme_color": "#166534",
   "lang": "bn",
   "icons": [
     {
